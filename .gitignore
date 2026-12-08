@@ -11,3 +11,9 @@ venv/
 __pycache__/
 **/__pycache__/
 *.py[cod]
+
+# Frontend dependencies & build
+node_modules/
+**/node_modules/
+dist/
+**/dist/
