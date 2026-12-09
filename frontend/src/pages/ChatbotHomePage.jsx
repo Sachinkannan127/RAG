@@ -4,6 +4,7 @@ import {
   Bot,
   Code2,
   Database,
+  Download,
   FileText,
   History,
   MessageSquare,
@@ -31,6 +32,7 @@ import {
   useToast,
 } from '../components';
 import { CodeContainer, PromptBar, StreamingAnswer, TaskRows } from '../components/ai';
+import { usePwaInstall } from '../utils/usePwaInstall';
 import {
   deleteChat,
   deleteSource,
@@ -112,7 +114,15 @@ export function ChatbotHomePage({
   const audioUrlRef = useRef(null);
   const ttsAbortRef = useRef(null);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 768
+  );
+  const { canInstall, installApp } = usePwaInstall();
+  const closeMobileSidebar = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  }, []);
   const [useRag, setUseRag] = useState(false);
   const [useWebSearch, setUseWebSearch] = useState(true);
   const [useCodeTools, setUseCodeTools] = useState(true);
@@ -439,6 +449,7 @@ export function ChatbotHomePage({
     setSessionId(createSessionId());
     setMessages([]);
     setPrompt('');
+    closeMobileSidebar();
     composerRef.current?.focus();
   };
 
@@ -449,6 +460,7 @@ export function ChatbotHomePage({
       setSessionId(doc.session_id);
       setMessages(doc.messages || []);
       setPrompt('');
+      closeMobileSidebar();
     } catch (err) {
       notify({
         variant: 'danger',
@@ -603,8 +615,16 @@ export function ChatbotHomePage({
   const isEmpty = messages.length === 0;
 
   return (
-    <div className="relative flex h-screen overflow-hidden bg-canvas-light dark:bg-canvas-dark text-ink-light dark:text-ink-dark transition-colors duration-200">
+    <div className="relative flex h-[100dvh] overflow-hidden bg-canvas-light dark:bg-canvas-dark text-ink-light dark:text-ink-dark transition-colors duration-200">
       <AmbientBackground theme={theme} showDotGrid={false} showAurora />
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+          className="fixed inset-0 z-30 bg-slate-950/60 backdrop-blur-sm md:hidden"
+        />
+      )}
       {/* Shared hidden file input */}
       <input
         ref={fileInputRef}
@@ -614,10 +634,13 @@ export function ChatbotHomePage({
         className="sr-only"
       />
 
-      {/* Claude-style Left Sidebar */}
+      {/* Claude-style Left Sidebar (Slide-over drawer on mobile, collapsible rail on md+) */}
       <aside
-        className={`relative z-10 flex h-full min-h-0 shrink-0 flex-col border-r border-stroke-light dark:border-stroke-dark bg-surface-light/85 dark:bg-surface-dark/85 backdrop-blur-xl transition-all duration-200 ${sidebarOpen ? 'w-72' : 'w-16'
-          }`}
+        className={`fixed inset-y-0 left-0 z-40 flex h-full min-h-0 shrink-0 flex-col border-r border-stroke-light dark:border-stroke-dark bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-xl transition-all duration-200 md:static md:z-10 md:translate-x-0 md:bg-surface-light/85 md:dark:bg-surface-dark/85 ${
+          sidebarOpen
+            ? 'translate-x-0 w-72'
+            : '-translate-x-full w-72 md:w-16'
+        }`}
       >
         {/* Sidebar Header */}
         <div className="flex shrink-0 items-center justify-between px-3 py-3.5 border-b border-stroke-light/60 dark:border-stroke-dark/60">
@@ -808,7 +831,10 @@ export function ChatbotHomePage({
                     >
                       <button
                         type="button"
-                        onClick={() => setSelectedSource(src)}
+                        onClick={() => {
+                          setSelectedSource(src);
+                          closeMobileSidebar();
+                        }}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       >
                         <FileText className="h-3.5 w-3.5 shrink-0" />
@@ -850,12 +876,19 @@ export function ChatbotHomePage({
         )}
 
         {/* Sidebar Footer */}
-        <div className="flex items-center justify-between border-t border-stroke-light/60 dark:border-stroke-dark/60 p-3">
+        <div className="flex items-center justify-between gap-1 border-t border-stroke-light/60 dark:border-stroke-dark/60 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-3">
           {sidebarOpen && (
-            <Button variant="ghost" size="sm" onClick={() => onNavigate?.('welcome')}>
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Welcome
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="sm" onClick={() => onNavigate?.('welcome')}>
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Welcome
+              </Button>
+              {canInstall && (
+                <Button variant="ghost" size="sm" onClick={installApp} aria-label="Install App">
+                  <Download className="h-3.5 w-3.5 text-accent-gold" />
+                </Button>
+              )}
+            </div>
           )}
           <Button
             variant="ghost"
@@ -875,16 +908,32 @@ export function ChatbotHomePage({
       {/* Main Claude-style Workspace */}
       <main className="relative z-10 flex min-w-0 flex-1 flex-col">
         {/* Minimal floating top header */}
-        <header className="flex items-center justify-between px-6 py-3.5">
-          <div className="flex items-center gap-2 font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
-            <span className="font-heading text-sm font-semibold text-ink-light dark:text-ink-dark">
+        <header className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-6 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-2 font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="md:hidden shrink-0"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open sidebar menu"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </Button>
+            <span className="truncate font-heading text-xs sm:text-sm font-semibold text-ink-light dark:text-ink-dark">
               {model === 'Fast' ? 'Groq · Fast' : 'Gemini · Slow'}
             </span>
-            <span>·</span>
-            <span>{useRag ? selectedSource || 'All MongoDB sources' : 'Direct LLM'}</span>
+            <span className="hidden sm:inline">·</span>
+            <span className="hidden sm:inline truncate">
+              {useRag ? selectedSource || 'All MongoDB sources' : 'Direct LLM'}
+            </span>
           </div>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setIngestModalOpen(true)}>
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hidden sm:inline-flex"
+              onClick={() => setIngestModalOpen(true)}
+            >
               Add Text
             </Button>
             <Button
@@ -903,8 +952,8 @@ export function ChatbotHomePage({
               aria-label="Open Connectors"
             >
               <Plug className="h-3.5 w-3.5 text-accent-indigo" />
-              <span>Connectors</span>
-              <span className="rounded-full bg-accent-gold/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-accent-gold">
+              <span className="hidden sm:inline">Connectors</span>
+              <span className="hidden md:inline rounded-full bg-accent-gold/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-accent-gold">
                 Soon
               </span>
             </Button>
@@ -914,13 +963,13 @@ export function ChatbotHomePage({
 
         {isEmpty ? (
           /* Centered Claude-like Empty Greeting + Composer */
-          <div className="flex flex-1 flex-col items-center justify-center px-4 pb-12">
-            <div className="w-full max-w-2xl space-y-6">
-              <div className="flex flex-col items-center text-center space-y-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-stroke-light dark:border-stroke-dark bg-surface-light dark:bg-surface-dark shadow-glow-gold">
-                  <Sparkles className="h-6 w-6 text-accent-gold" />
+          <div className="flex flex-1 flex-col items-center justify-center px-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-12">
+            <div className="w-full max-w-2xl space-y-5 sm:space-y-6">
+              <div className="flex flex-col items-center text-center space-y-2.5 sm:space-y-3">
+                <div className="flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-2xl border border-stroke-light dark:border-stroke-dark bg-surface-light dark:bg-surface-dark shadow-glow-gold">
+                  <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 text-accent-gold" />
                 </div>
-                <h1 className="font-heading text-3xl sm:text-4xl font-bold tracking-tight text-ink-light dark:text-ink-dark">
+                <h1 className="font-heading text-2xl sm:text-4xl font-bold tracking-tight text-ink-light dark:text-ink-dark">
                   {userName ? `${getGreeting()}, ${userName}` : getGreeting()}
                 </h1>
                 <p className="text-sm text-ink-light-muted dark:text-ink-dark-muted">
@@ -1029,7 +1078,7 @@ export function ChatbotHomePage({
             </div>
 
             {/* Bottom-anchored ChatGPT-style PromptBar */}
-            <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+            <div className="mx-auto w-full max-w-3xl px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-4">
               <PromptBar
                 value={prompt}
                 onChange={setPrompt}

@@ -211,7 +211,7 @@ export function PromptBar({
     <div className="relative">
       {/* + Tools Menu */}
       {menuMode === 'tools' && (
-        <div className="animate-fade-in absolute bottom-full left-0 mb-2 w-64 rounded-2xl border border-stroke-light dark:border-stroke-dark bg-surface-light dark:bg-surface-dark p-1.5 shadow-glow-soft z-30">
+        <div className="animate-fade-in absolute bottom-full left-0 mb-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-stroke-light dark:border-stroke-dark bg-surface-light dark:bg-surface-dark p-1.5 shadow-glow-soft z-30">
           <button
             type="button"
             onClick={() => {
@@ -242,7 +242,7 @@ export function PromptBar({
 
       {/* @ Sources Popover */}
       {menuMode === 'sources' && (
-        <div className="animate-fade-in absolute bottom-full left-0 mb-2 w-72 rounded-2xl border border-stroke-light dark:border-stroke-dark bg-surface-light dark:bg-surface-dark p-2 shadow-glow-soft z-30">
+        <div className="animate-fade-in absolute bottom-full left-0 mb-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-stroke-light dark:border-stroke-dark bg-surface-light dark:bg-surface-dark p-2 shadow-glow-soft z-30">
           <div className="px-3 py-1 font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
             Scope to MongoDB source
           </div>
@@ -272,7 +272,7 @@ export function PromptBar({
 
       {/* / Commands Popover */}
       {menuMode === 'commands' && (
-        <div className="animate-fade-in absolute bottom-full left-0 mb-2 w-72 rounded-2xl border border-stroke-light dark:border-stroke-dark bg-surface-light dark:bg-surface-dark p-2 shadow-glow-soft z-30">
+        <div className="animate-fade-in absolute bottom-full left-0 mb-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-stroke-light dark:border-stroke-dark bg-surface-light dark:bg-surface-dark p-2 shadow-glow-soft z-30">
           <div className="px-3 py-1 font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
             Quick commands
           </div>
