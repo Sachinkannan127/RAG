@@ -1,3 +1,4 @@
+export { CodeContainer } from './CodeContainer';
 export { ContextCards } from './ContextCards';
 export { LoadingState } from './LoadingState';
 export { MarkdownRenderer } from './MarkdownRenderer';

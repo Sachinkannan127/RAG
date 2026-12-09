@@ -192,20 +192,70 @@
     animation: bootProgress 2.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 
-  .animate-eq-bar-0  { animation: equalizerWave 0.95s ease-in-out 0.00s infinite alternate; }
-  .animate-eq-bar-1  { animation: equalizerWave 0.80s ease-in-out 0.08s infinite alternate; }
-  .animate-eq-bar-2  { animation: equalizerWave 0.72s ease-in-out 0.16s infinite alternate; }
-  .animate-eq-bar-3  { animation: equalizerWave 0.88s ease-in-out 0.24s infinite alternate; }
-  .animate-eq-bar-4  { animation: equalizerWave 0.68s ease-in-out 0.32s infinite alternate; }
-  .animate-eq-bar-5  { animation: equalizerWave 0.76s ease-in-out 0.40s infinite alternate; }
-  .animate-eq-bar-6  { animation: equalizerWave 0.68s ease-in-out 0.32s infinite alternate; }
-  .animate-eq-bar-7  { animation: equalizerWave 0.88s ease-in-out 0.24s infinite alternate; }
-  .animate-eq-bar-8  { animation: equalizerWave 0.72s ease-in-out 0.16s infinite alternate; }
-  .animate-eq-bar-9  { animation: equalizerWave 0.80s ease-in-out 0.08s infinite alternate; }
-  .animate-eq-bar-10 { animation: equalizerWave 0.95s ease-in-out 0.00s infinite alternate; }
+  .animate-eq-bar-0 {
+    animation: equalizerWave 0.95s ease-in-out 0.00s infinite alternate;
+  }
+
+  .animate-eq-bar-1 {
+    animation: equalizerWave 0.80s ease-in-out 0.08s infinite alternate;
+  }
+
+  .animate-eq-bar-2 {
+    animation: equalizerWave 0.72s ease-in-out 0.16s infinite alternate;
+  }
+
+  .animate-eq-bar-3 {
+    animation: equalizerWave 0.88s ease-in-out 0.24s infinite alternate;
+  }
+
+  .animate-eq-bar-4 {
+    animation: equalizerWave 0.68s ease-in-out 0.32s infinite alternate;
+  }
+
+  .animate-eq-bar-5 {
+    animation: equalizerWave 0.76s ease-in-out 0.40s infinite alternate;
+  }
+
+  .animate-eq-bar-6 {
+    animation: equalizerWave 0.68s ease-in-out 0.32s infinite alternate;
+  }
+
+  .animate-eq-bar-7 {
+    animation: equalizerWave 0.88s ease-in-out 0.24s infinite alternate;
+  }
+
+  .animate-eq-bar-8 {
+    animation: equalizerWave 0.72s ease-in-out 0.16s infinite alternate;
+  }
+
+  .animate-eq-bar-9 {
+    animation: equalizerWave 0.80s ease-in-out 0.08s infinite alternate;
+  }
+
+  .animate-eq-bar-10 {
+    animation: equalizerWave 0.95s ease-in-out 0.00s infinite alternate;
+  }
 
   .animate-eq-progress {
     animation: bootProgress 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .sidebar-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+  }
+  .sidebar-scroll::-webkit-scrollbar {
+    width: 5px;
+  }
+  .sidebar-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .sidebar-scroll::-webkit-scrollbar-thumb {
+    background-color: rgba(148, 163, 184, 0.32);
+    border-radius: 9999px;
+  }
+  .sidebar-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(99, 102, 241, 0.55);
   }
 }
 
@@ -214,10 +264,12 @@
     transform: scaleY(0.22);
     opacity: 0.55;
   }
+
   50% {
     transform: scaleY(0.95);
     opacity: 1;
   }
+
   100% {
     transform: scaleY(0.40);
     opacity: 0.78;

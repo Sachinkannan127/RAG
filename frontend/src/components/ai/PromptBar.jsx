@@ -1,34 +1,39 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   AtSign,
   Database,
-  FileJson,
   Globe,
   Loader2,
+  Mic,
   Plus,
-  Search,
   Sparkles,
   Square,
   Upload,
+  Volume2,
   X,
   Zap,
 } from 'lucide-react';
+import { transcribeAudio } from '../../services/ragApi';
 
 const SLASH_COMMANDS = [
   { cmd: '/fast', label: 'Switch to Fast · Groq', action: 'fast' },
   { cmd: '/slow', label: 'Switch to Slow · Gemini', action: 'slow' },
   { cmd: '/web', label: 'Toggle Web Search (Tavily & KeenAble)', action: 'web' },
+  { cmd: '/code', label: 'Toggle Multi-Language Code Tools', action: 'code' },
+  { cmd: '/voice', label: 'Toggle auto-speak answers (TTS)', action: 'voice' },
   { cmd: '/json', label: 'Structured JSON output card', action: 'json' },
   { cmd: '/markdown', label: 'Structured Markdown stream', action: 'markdown' },
   { cmd: '/rag', label: 'Use MongoDB RAG context', action: 'rag' },
   { cmd: '/direct', label: 'Direct LLM without RAG', action: 'direct' },
   { cmd: '/search', label: 'Open Vector Similarity Inspector', action: 'search' },
+  { cmd: '/container', label: 'Open interactive Code Container', action: 'container' },
+  { cmd: '/connectors', label: 'Browse app connectors (Coming Soon)', action: 'connectors' },
 ];
 
 /**
- * Compact ChatGPT-style pill Prompt Bar with a `+` tools popover, @ source mentions,
- * / commands, compact Fast/Slow switch, and circular send/stop button.
+ * Compact ChatGPT-style pill Prompt Bar with `+` tools popover, @ source mentions,
+ * / commands, Web Search toggle, Mic STT capture, and circular send/stop button.
  */
 export function PromptBar({
   value,
@@ -43,6 +48,11 @@ export function PromptBar({
   onToggleRag,
   useWebSearch = true,
   onToggleWebSearch,
+  useCodeTools = true,
+  onToggleCodeTools,
+  autoSpeak = false,
+  onToggleAutoSpeak,
+  onVoiceError,
   outputFormat = 'markdown',
   onOutputFormatChange,
   sources = [],
@@ -50,9 +60,99 @@ export function PromptBar({
   onSelectSource,
   onUploadClick,
   onOpenSearch,
+  onOpenCodeContainer,
+  onOpenConnectors,
   composerRef,
 }) {
   const [menuMode, setMenuMode] = useState(null); // 'tools' | 'sources' | 'commands' | null
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const recorderRef = useRef(null);
+  const streamRef = useRef(null);
+  const chunksRef = useRef([]);
+  const valueRef = useRef(value);
+
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
+
+  const stopMediaTracks = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+      stopMediaTracks();
+    };
+  }, []);
+
+  const handleToggleRecording = async () => {
+    if (transcribing || isStreaming) return;
+
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === 'undefined') {
+      onVoiceError?.('Microphone recording is not supported in this browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+
+      const mimeType = window.MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+      const recorder = mimeType ? new window.MediaRecorder(stream, { mimeType }) : new window.MediaRecorder(stream);
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (evt) => {
+        if (evt.data && evt.data.size > 0) {
+          chunksRef.current.push(evt.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        setRecording(false);
+        stopMediaTracks();
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        chunksRef.current = [];
+        if (blob.size === 0) return;
+
+        setTranscribing(true);
+        try {
+          const res = await transcribeAudio({ audioBlob: blob, filename: 'speech.webm' });
+          const spoken = (res?.text || '').trim();
+          if (spoken) {
+            const current = (valueRef.current || '').trim();
+            onChange(current ? `${current} ${spoken}` : spoken);
+            composerRef?.current?.focus();
+          } else {
+            onVoiceError?.('No speech detected in the recording.');
+          }
+        } catch (err) {
+          onVoiceError?.(err.message || 'Speech transcription failed.');
+        } finally {
+          setTranscribing(false);
+        }
+      };
+
+      recorder.start();
+      setRecording(true);
+    } catch (err) {
+      stopMediaTracks();
+      setRecording(false);
+      onVoiceError?.(err.message || 'Microphone access was denied.');
+    }
+  };
 
   const handleTextChange = (event) => {
     const next = event.target.value;
@@ -84,11 +184,15 @@ export function PromptBar({
     if (action === 'fast') onModelChange?.('Fast');
     if (action === 'slow') onModelChange?.('Slow');
     if (action === 'web') onToggleWebSearch?.(!useWebSearch);
+    if (action === 'code') onToggleCodeTools?.(!useCodeTools);
+    if (action === 'voice') onToggleAutoSpeak?.(!autoSpeak);
     if (action === 'json') onOutputFormatChange?.('json');
     if (action === 'markdown') onOutputFormatChange?.('markdown');
     if (action === 'rag') onToggleRag?.(true);
     if (action === 'direct') onToggleRag?.(false);
     if (action === 'search') onOpenSearch?.();
+    if (action === 'container') onOpenCodeContainer?.();
+    if (action === 'connectors') onOpenConnectors?.();
   };
 
   const pickSource = (sourceName) => {
@@ -101,7 +205,7 @@ export function PromptBar({
     composerRef?.current?.focus();
   };
 
-  const hasChips = Boolean(selectedSource || useRag || outputFormat === 'json');
+  const hasChips = Boolean(selectedSource || useRag || autoSpeak || outputFormat === 'json');
 
   return (
     <div className="relative">
@@ -132,69 +236,6 @@ export function PromptBar({
             <span className="font-mono text-ink-light-muted dark:text-ink-dark-muted">
               {sources.length}
             </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onToggleRag?.(!useRag);
-              setMenuMode(null);
-            }}
-            className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs text-ink-light dark:text-ink-dark hover:bg-canvas-light dark:hover:bg-canvas-dark"
-          >
-            <span className="inline-flex items-center gap-2.5">
-              <Database className="h-3.5 w-3.5 text-status-success" />
-              <span>RAG grounding</span>
-            </span>
-            <span className="font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
-              {useRag ? 'On' : 'Off'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onToggleWebSearch?.(!useWebSearch);
-              setMenuMode(null);
-            }}
-            className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs text-ink-light dark:text-ink-dark hover:bg-canvas-light dark:hover:bg-canvas-dark"
-          >
-            <span className="inline-flex items-center gap-2.5">
-              <Globe className="h-3.5 w-3.5 text-accent-indigo" />
-              <span>Web search (Tavily + KeenAble)</span>
-            </span>
-            <span className="font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
-              {useWebSearch ? 'On' : 'Off'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onOutputFormatChange?.(outputFormat === 'json' ? 'markdown' : 'json');
-              setMenuMode(null);
-            }}
-            className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs text-ink-light dark:text-ink-dark hover:bg-canvas-light dark:hover:bg-canvas-dark"
-          >
-            <span className="inline-flex items-center gap-2.5">
-              <FileJson className="h-3.5 w-3.5 text-accent-gold" />
-              <span>Output format</span>
-            </span>
-            <span className="font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
-              {outputFormat === 'json' ? 'JSON' : 'Markdown'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMenuMode(null);
-              onOpenSearch?.();
-            }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs text-ink-light dark:text-ink-dark hover:bg-canvas-light dark:hover:bg-canvas-dark"
-          >
-            <Search className="h-3.5 w-3.5 text-accent-indigo" />
-            <span>Vector search</span>
           </button>
         </div>
       )}
@@ -284,6 +325,16 @@ export function PromptBar({
                 RAG Grounded ×
               </button>
             )}
+            {autoSpeak && (
+              <button
+                type="button"
+                onClick={() => onToggleAutoSpeak?.(false)}
+                className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 font-mono text-xs text-sky-700 dark:text-sky-300"
+              >
+                <Volume2 className="h-3 w-3" />
+                Auto-TTS ×
+              </button>
+            )}
             {outputFormat === 'json' && (
               <button
                 type="button"
@@ -331,14 +382,36 @@ export function PromptBar({
             aria-pressed={useWebSearch}
             aria-label={useWebSearch ? 'Disable web search' : 'Enable web search'}
             title={useWebSearch ? 'Web search: On (Tavily + KeenAble)' : 'Web search: Off'}
-            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-indigo ${
-              useWebSearch
-                ? 'border-sky-500/45 bg-sky-500/15 text-sky-700 dark:border-sky-400/40 dark:bg-sky-400/15 dark:text-sky-300'
-                : 'border-stroke-light dark:border-stroke-dark bg-transparent text-ink-light-muted dark:text-ink-dark-muted hover:text-ink-light dark:hover:text-ink-dark'
-            }`}
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-indigo ${useWebSearch
+              ? 'border-sky-500/45 bg-sky-500/15 text-sky-700 dark:border-sky-400/40 dark:bg-sky-400/15 dark:text-sky-300'
+              : 'border-stroke-light dark:border-stroke-dark bg-transparent text-ink-light-muted dark:text-ink-dark-muted hover:text-ink-light dark:hover:text-ink-dark'
+              }`}
           >
             <Globe className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Search</span>
+          </button>
+
+          {/* Speech-to-Text Mic button (Groq Whisper Python backend) */}
+          <button
+            type="button"
+            onClick={handleToggleRecording}
+            disabled={transcribing || isStreaming}
+            aria-pressed={recording}
+            aria-label={recording ? 'Stop voice recording' : 'Voice input (STT)'}
+            title={recording ? 'Recording... click to transcribe' : 'Voice input (Speech-to-Text)'}
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-indigo disabled:opacity-45 ${recording
+              ? 'border-status-danger/60 bg-status-danger/20 text-red-700 dark:text-status-danger animate-pulse'
+              : 'border-stroke-light dark:border-stroke-dark bg-transparent text-ink-light-muted dark:text-ink-dark-muted hover:text-ink-light dark:hover:text-ink-dark'
+              }`}
+          >
+            {transcribing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-indigo" />
+            ) : recording ? (
+              <Square className="h-3 w-3 fill-current" />
+            ) : (
+              <Mic className="h-3.5 w-3.5" />
+            )}
+            {recording && <span className="hidden sm:inline">Stop</span>}
           </button>
 
           {/* Compact Fast / Slow toggle pill */}
@@ -346,11 +419,10 @@ export function PromptBar({
             type="button"
             onClick={() => onModelChange?.(model === 'Fast' ? 'Slow' : 'Fast')}
             aria-label="Toggle Fast or Slow model"
-            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-indigo ${
-              model === 'Fast'
-                ? 'border-accent-indigo/40 bg-accent-indigo/15 text-accent-indigo'
-                : 'border-accent-gold/40 bg-accent-gold/15 text-amber-700 dark:text-accent-gold'
-            }`}
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-indigo ${model === 'Fast'
+              ? 'border-accent-indigo/40 bg-accent-indigo/15 text-accent-indigo'
+              : 'border-accent-gold/40 bg-accent-gold/15 text-amber-700 dark:text-accent-gold'
+              }`}
           >
             {model === 'Fast' ? <Zap className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
             <span>{model}</span>

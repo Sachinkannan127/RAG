@@ -17,6 +17,7 @@ import {
   AmbientBackground,
   Button,
   Card,
+  ConnectorsGrid,
   DataTable,
   DemoVideoPlayer,
   Footer,
@@ -161,11 +162,10 @@ const ENDPOINT_COLUMNS = [
     label: 'Method',
     render: (row) => (
       <span
-        className={`rounded-md px-2 py-0.5 font-mono text-xs font-medium ${
-          row.method === 'POST'
-            ? 'bg-accent-indigo/15 text-accent-indigo'
-            : 'bg-status-success/15 text-emerald-700 dark:text-status-success'
-        }`}
+        className={`rounded-md px-2 py-0.5 font-mono text-xs font-medium ${row.method === 'POST'
+          ? 'bg-accent-indigo/15 text-accent-indigo'
+          : 'bg-status-success/15 text-emerald-700 dark:text-status-success'
+          }`}
       >
         {row.method}
       </span>
@@ -236,9 +236,8 @@ export function WelcomePage({
           <div className="space-y-6 lg:col-span-5">
             <div className="inline-flex items-center gap-2 rounded-full border border-stroke-light dark:border-stroke-dark bg-surface-light/85 dark:bg-surface-dark/85 px-3.5 py-1.5 backdrop-blur-md">
               <span
-                className={`h-2 w-2 rounded-full ${
-                  backendOnline ? 'bg-status-success animate-pulse' : 'bg-status-danger'
-                }`}
+                className={`h-2 w-2 rounded-full ${backendOnline ? 'bg-status-success animate-pulse' : 'bg-status-danger'
+                  }`}
               />
               <span className="font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
                 {backendOnline
@@ -357,11 +356,10 @@ export function WelcomePage({
                     onModelChange?.('Fast');
                     onEnterChat?.();
                   }}
-                  className={`group flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-all ${
-                    activeModel === 'Fast'
-                      ? 'border-accent-indigo bg-accent-indigo/10 shadow-glow-soft'
-                      : 'border-stroke-light dark:border-stroke-dark bg-canvas-light/70 dark:bg-canvas-dark/70 hover:border-accent-indigo/50'
-                  }`}
+                  className={`group flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-all ${activeModel === 'Fast'
+                    ? 'border-accent-indigo bg-accent-indigo/10 shadow-glow-soft'
+                    : 'border-stroke-light dark:border-stroke-dark bg-canvas-light/70 dark:bg-canvas-dark/70 hover:border-accent-indigo/50'
+                    }`}
                 >
                   <div>
                     <div className="flex items-center gap-2">
@@ -383,11 +381,10 @@ export function WelcomePage({
                     onModelChange?.('Slow');
                     onEnterChat?.();
                   }}
-                  className={`group flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-all ${
-                    activeModel === 'Slow'
-                      ? 'border-accent-gold bg-accent-gold/10 shadow-glow-gold'
-                      : 'border-stroke-light dark:border-stroke-dark bg-canvas-light/70 dark:bg-canvas-dark/70 hover:border-accent-gold/50'
-                  }`}
+                  className={`group flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-all ${activeModel === 'Slow'
+                    ? 'border-accent-gold bg-accent-gold/10 shadow-glow-gold'
+                    : 'border-stroke-light dark:border-stroke-dark bg-canvas-light/70 dark:bg-canvas-dark/70 hover:border-accent-gold/50'
+                    }`}
                 >
                   <div>
                     <div className="flex items-center gap-2">
@@ -454,11 +451,10 @@ export function WelcomePage({
                     key={tab.id}
                     type="button"
                     onClick={() => setShowcaseTab(tab.id)}
-                    className={`rounded-full border px-3 py-1.5 font-mono text-xs transition-all ${
-                      active
-                        ? 'border-accent-indigo bg-accent-indigo text-white shadow-glow-soft'
-                        : 'border-stroke-light dark:border-stroke-dark bg-surface-light/80 dark:bg-surface-dark/80 text-ink-light-muted dark:text-ink-dark-muted hover:text-ink-light dark:hover:text-ink-dark'
-                    }`}
+                    className={`rounded-full border px-3 py-1.5 font-mono text-xs transition-all ${active
+                      ? 'border-accent-indigo bg-accent-indigo text-white shadow-glow-soft'
+                      : 'border-stroke-light dark:border-stroke-dark bg-surface-light/80 dark:bg-surface-dark/80 text-ink-light-muted dark:text-ink-dark-muted hover:text-ink-light dark:hover:text-ink-dark'
+                      }`}
                   >
                     {tab.label}
                   </button>
@@ -535,6 +531,25 @@ export function WelcomePage({
               </Card>
             )}
           </div>
+        </section>
+
+        {/* Upcoming App Connectors Showcase */}
+        <section id="welcome-connectors" className="space-y-5 scroll-mt-24">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="font-mono text-xs uppercase tracking-wider text-accent-gold">
+                Integrations &amp; Connectors
+              </p>
+              <h2 className="font-heading text-2xl sm:text-3xl font-bold tracking-tight text-ink-light dark:text-ink-dark">
+                Connect your tools &amp; channels
+              </h2>
+            </div>
+            <span className="inline-flex w-fit items-center rounded-full border border-accent-gold/35 bg-accent-gold/15 px-3 py-1 font-mono text-xs text-amber-700 dark:text-accent-gold">
+              10 Connectors · Coming Soon
+            </span>
+          </div>
+
+          <ConnectorsGrid onSelect={() => onEnterChat?.()} />
         </section>
 
         {/* Horizontal Split Closing Banner */}

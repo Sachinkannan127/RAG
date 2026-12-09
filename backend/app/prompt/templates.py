@@ -87,7 +87,11 @@ def build_chat_prompt_template() -> ChatPromptTemplate:
 TOOLS_GUIDANCE = """
 
 Tool usage rules:
-- You have access to external tools: `get_current_datetime` (exact live real-time clock & timezone converter), `tavily_web_search` (Tavily AI web search), `keenable_web_search` (KeenAble web search), and optionally `search_knowledge_base` (uploaded MongoDB documents).
+- You have access to external tools when enabled:
+  - `get_current_datetime`: exact live real-time clock & timezone converter.
+  - `tavily_web_search` & `keenable_web_search`: live web search tools.
+  - Code tools: `run_code` (compile & run Python, JS, TypeScript, C, C++, Java, Go, Rust, C#, Kotlin, Swift, SQL, PHP, Ruby, Bash, PowerShell, Scala, Lua, R, Perl, Haskell, Elixir, Zig, Julia, JSON), `run_python_code`, `search_workspace_code` (grep repo symbols/paths), and `read_workspace_file` (inspect repository source lines).
 - CRITICAL for time & date questions: Whenever the user asks for the current time, today's date, day of week, or time in any city/country/timezone (e.g., Chennai, IST, London, New York), ALWAYS call `get_current_datetime` instead of web search tools. Web search snippets show cached crawl timestamps.
-- For live web lookups, prefer `tavily_web_search` first (and optionally `keenable_web_search` for additional corroboration or fallback) when you need external facts, documentation, news, or URLs not already present in Context.
+- For coding, math, parsing, algorithm checks, or repository questions: use `run_code` (with the matching `language`) or `run_python_code` to verify outputs directly, and `search_workspace_code` / `read_workspace_file` to cite exact file paths and implementations from this codebase.
+- For live web lookups, prefer `tavily_web_search` first (and optionally `keenable_web_search` for additional corroboration or fallback) when you need external facts, documentation, news, or URLs not already present in Context. Usually 1 targeted search call is enough before answering.
 - When citing web search results, include clickable Markdown links `[Title](url)` or add their URLs in `citations`."""

@@ -1,6 +1,7 @@
 export { AmbientBackground } from './AmbientBackground';
 export { Button } from './Button';
 export { Card } from './Card';
+export { CONNECTORS, ConnectorsGrid, ConnectorsModal } from './ConnectorsShowcase';
 export { DataTable } from './DataTable';
 export { DemoVideoPlayer } from './DemoVideoPlayer';
 export { EqualizerLoadingScreen } from './EqualizerLoadingScreen';

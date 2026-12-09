@@ -6,6 +6,10 @@ pandas
 langchain
 langchain-openai
 langchain-text-splitters
+langgraph
+langgraph-checkpoint
+langmem
+langsmith
 litellm==1.82.6
 openai
 pymongo

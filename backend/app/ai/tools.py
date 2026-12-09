@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 import httpx
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
+from app.ai.code_tools import CODE_TOOLS
 from app.core.config import settings
 
 KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
@@ -246,15 +247,24 @@ def search_knowledge_base(query: str, top_k: int = 5) -> str:
 def get_available_tools(
     enable_web_search: bool = True,
     enable_rag_search: bool = False,
+    enable_code_tools: bool = False,
+    enable_memory_tools: bool = False,
+    user_id: str = "default",
 ) -> list[Any]:
     """Return enabled LangChain tools for agentic tool calling."""
     tools: list[Any] = []
-    if enable_web_search or enable_rag_search:
+    if enable_web_search or enable_rag_search or enable_code_tools:
         tools.append(get_current_datetime)
     if enable_web_search and settings.TAVILY_API_KEY:
         tools.append(tavily_web_search)
     if enable_web_search and settings.KEENABLE_API_KEY:
         tools.append(keenable_web_search)
+    if enable_code_tools:
+        tools.extend(CODE_TOOLS)
     if enable_rag_search:
         tools.append(search_knowledge_base)
+    if enable_memory_tools:
+        from app.memory import get_memory_tools
+
+        tools.extend(get_memory_tools(user_id=user_id))
     return tools

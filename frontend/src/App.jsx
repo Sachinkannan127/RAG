@@ -6,6 +6,7 @@ import {
   useToast,
 } from './components';
 import { ChatbotHomePage } from './pages/ChatbotHomePage';
+import { ConnectorsPage } from './pages/ConnectorsPage';
 import { WelcomePage } from './pages/WelcomePage';
 import { checkHealth, listSources } from './services/ragApi';
 
@@ -16,6 +17,7 @@ function AppShell() {
     return window.localStorage.getItem('aether-theme') || 'dark';
   });
   const [page, setPage] = useState('welcome');
+  const [prevPage, setPrevPage] = useState('welcome');
   const [model, setModel] = useState('Fast');
   const [sources, setSources] = useState([]);
   const [loadingSources, setLoadingSources] = useState(false);
@@ -144,6 +146,15 @@ function AppShell() {
     chatTimersRef.current.push(fadeTimer, hideTimer);
   }, [clearChatTimers]);
 
+  const navigateTo = useCallback((nextPage) => {
+    setPage((current) => {
+      if (nextPage === 'connectors' && current !== 'connectors') {
+        setPrevPage(current);
+      }
+      return nextPage;
+    });
+  }, []);
+
   const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
   return (
@@ -162,11 +173,13 @@ function AppShell() {
           onSkip={dismissChatLoader}
         />
       )}
-      {page === 'chat' ? (
+      {page === 'connectors' ? (
+        <ConnectorsPage theme={theme} onBack={() => setPage(prevPage)} />
+      ) : page === 'chat' ? (
         <ChatbotHomePage
           theme={theme}
           onToggleTheme={toggleTheme}
-          onNavigate={setPage}
+          onNavigate={navigateTo}
           model={model}
           onModelChange={setModel}
           sources={sources}

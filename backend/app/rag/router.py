@@ -1,23 +1,16 @@
-import asyncio
 import json
-import re
 import time
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from app.ai.graph import describe_agent_graph, run_agent_structured, stream_agent_graph
 from app.ai.llm import (
     ModelChoice,
     OutputFormat,
     StructuredAnswer,
-    chat_structured,
     create_chat_stream,
-    run_with_tools,
-    stream_messages,
-    structured_from_messages,
 )
-from app.ai.tools import get_available_tools
-from app.rag.embedder import embed_query
 from app.rag.pipeline import (
     build_rag_system_prompt,
     get_vector_store,
@@ -182,6 +175,12 @@ def _ndjson(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=False) + "\n"
 
 
+@router.get("/graph")
+async def get_rag_graph():
+    """Return the compiled LangGraph workflow topology and Mermaid diagram."""
+    return describe_agent_graph()
+
+
 @router.post("/ask-structured", response_model=StructuredAnswer)
 async def rag_ask_structured(
     question: str,
@@ -189,17 +188,29 @@ async def rag_ask_structured(
     top_k: int = 5,
     source: str | None = None,
     use_rag: bool = False,
+    use_web_search: bool = False,
+    use_code_tools: bool = False,
+    use_memory: bool = False,
+    session_id: str | None = None,
+    user_id: str = "default",
 ):
-    """Return a Pydantic-validated structured JSON answer grounded in MongoDB RAG."""
+    """Return a Pydantic-validated structured JSON answer executed via LangGraph."""
     if not question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     try:
-        system_prompt: str | None = None
-        if use_rag:
-            matches = await run_in_threadpool(retrieve_context, question, top_k, source)
-            system_prompt = build_rag_system_prompt(matches)
-        return await chat_structured(question, mode=model, system_prompt=system_prompt)
+        return await run_agent_structured(
+            question=question,
+            model=model,
+            top_k=top_k,
+            source=source,
+            use_rag=use_rag,
+            use_web_search=use_web_search,
+            use_code_tools=use_code_tools,
+            use_memory=use_memory,
+            session_id=session_id,
+            user_id=user_id,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -214,151 +225,34 @@ async def rag_ask_events(
     source: str | None = None,
     use_rag: bool = False,
     use_web_search: bool = False,
+    use_code_tools: bool = False,
+    use_memory: bool = False,
     output_format: OutputFormat = OutputFormat.MARKDOWN,
+    session_id: str | None = None,
+    user_id: str = "default",
 ):
-    """Stream NDJSON reasoning steps, retrieved MongoDB context cards, tool calls, and answer tokens/JSON."""
+    """Stream NDJSON reasoning steps, MongoDB context cards, tool calls, and tokens via LangGraph."""
     if not question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     async def event_stream():
         started = time.perf_counter()
-        system_prompt: str | None = None
-        events_queue: list[dict] = []
-
-        async def collect_event(evt: dict) -> None:
-            events_queue.append(evt)
-
         try:
-            if use_rag:
-                yield _ndjson({
-                    "type": "step",
-                    "step": "embed",
-                    "label": "Embedding query · gemini-embedding-001",
-                    "status": "running",
-                })
-                t0 = time.perf_counter()
-                query_vec = await run_in_threadpool(embed_query, question)
-                yield _ndjson({
-                    "type": "step",
-                    "step": "embed",
-                    "label": "Embedded query · 3072 dims",
-                    "status": "completed",
-                    "ms": round((time.perf_counter() - t0) * 1000),
-                })
+            async for event in stream_agent_graph(
+                question=question,
+                model=model,
+                top_k=top_k,
+                source=source,
+                use_rag=use_rag,
+                use_web_search=use_web_search,
+                use_code_tools=use_code_tools,
+                use_memory=use_memory,
+                output_format=output_format,
+                session_id=session_id,
+                user_id=user_id,
+            ):
+                yield _ndjson(event)
 
-                yield _ndjson({
-                    "type": "step",
-                    "step": "search",
-                    "label": "Searching MongoDB Chatbot.documents",
-                    "status": "running",
-                })
-                t1 = time.perf_counter()
-                matches = await run_in_threadpool(
-                    get_vector_store().similarity_search,
-                    query_vec,
-                    top_k,
-                    source,
-                )
-                yield _ndjson({
-                    "type": "step",
-                    "step": "search",
-                    "label": f"Retrieved {len(matches)} context chunks",
-                    "status": "completed",
-                    "ms": round((time.perf_counter() - t1) * 1000),
-                })
-                yield _ndjson({
-                    "type": "context",
-                    "matches": [
-                        {
-                            "source": m.source,
-                            "chunk_index": m.chunk_index,
-                            "score": round(m.score, 4),
-                            "text": m.text,
-                            "chars": len(m.text),
-                        }
-                        for m in matches
-                    ],
-                })
-                system_prompt = build_rag_system_prompt(matches)
-
-            tools = get_available_tools(
-                enable_web_search=use_web_search,
-                enable_rag_search=False,
-            )
-
-            engine_label = "Groq (gpt-oss-20b)" if model == ModelChoice.FAST else "Gemini (3.5 Flash)"
-            if tools:
-                yield _ndjson({
-                    "type": "step",
-                    "step": "tools_check",
-                    "label": "Checking web search tools (Tavily & KeenAble)",
-                    "status": "running",
-                })
-                prepared_messages, final_answer = await run_with_tools(
-                    question=question,
-                    tools=tools,
-                    mode=model,
-                    system_prompt=system_prompt,
-                    on_event=collect_event,
-                )
-                for evt in events_queue:
-                    yield _ndjson(evt)
-                yield _ndjson({
-                    "type": "step",
-                    "step": "tools_check",
-                    "label": "Tool execution complete" if events_queue else "Answered directly without web search",
-                    "status": "completed",
-                })
-
-                yield _ndjson({
-                    "type": "step",
-                    "step": "generate",
-                    "label": f"Generating {output_format.value} · {model.value} ({engine_label})",
-                    "status": "running",
-                })
-                t2 = time.perf_counter()
-                if output_format == OutputFormat.JSON:
-                    structured = await structured_from_messages(prepared_messages, mode=model)
-                    yield _ndjson({"type": "structured", "data": structured.model_dump()})
-                elif final_answer:
-                    for word_chunk in re.findall(r"\S+\s*", final_answer):
-                        yield _ndjson({"type": "token", "text": word_chunk})
-                        await asyncio.sleep(0.015)
-                else:
-                    async for chunk in stream_messages(prepared_messages, mode=model):
-                        yield _ndjson({"type": "token", "text": chunk})
-            else:
-                yield _ndjson({
-                    "type": "step",
-                    "step": "generate",
-                    "label": f"Generating {output_format.value} · {model.value} ({engine_label})",
-                    "status": "running",
-                })
-                t2 = time.perf_counter()
-
-                if output_format == OutputFormat.JSON:
-                    structured = await chat_structured(
-                        question,
-                        mode=model,
-                        system_prompt=system_prompt,
-                    )
-                    yield _ndjson({"type": "structured", "data": structured.model_dump()})
-                else:
-                    token_stream = await create_chat_stream(
-                        question,
-                        mode=model,
-                        system_prompt=system_prompt,
-                    )
-                    async for chunk in token_stream:
-                        yield _ndjson({"type": "token", "text": chunk})
-
-            yield _ndjson({
-                "type": "step",
-                "step": "generate",
-                "label": f"Generated {output_format.value} · {model.value} ({engine_label})",
-                "status": "completed",
-                "ms": round((time.perf_counter() - t2) * 1000),
-            })
             yield _ndjson({
                 "type": "done",
                 "ms": round((time.perf_counter() - started) * 1000),

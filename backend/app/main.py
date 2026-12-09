@@ -1,7 +1,10 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.memory import router as memory_router
+from app.evaluation import router as evaluation_router
 from app.routes.chat import router
 from app.rag.router import router as rag_router
+from app.voice import router as voice_router
 
 app = FastAPI(title="AetherRAG API")
 
@@ -29,3 +32,6 @@ def health_check():
 
 app.include_router(router)
 app.include_router(rag_router)
+app.include_router(voice_router)
+app.include_router(evaluation_router)
+app.include_router(memory_router)

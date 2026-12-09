@@ -23,6 +23,7 @@ SYSTEM_PROMPT = DIRECT_SYSTEM_PROMPT
 class ModelChoice(str, Enum):
     FAST = "Fast"
     SLOW = "Slow"
+    APINEX = "Apinex"
 
 
 class OutputFormat(str, Enum):
@@ -66,11 +67,18 @@ MODEL_CONFIGS: dict[ModelChoice, ProviderConfig] = {
         env_var="GEMINI_API_KEY",
         api_key_getter=lambda: settings.GEMINI_API_KEY,
     ),
+    ModelChoice.APINEX: ProviderConfig(
+        provider="Apinex",
+        base_url=settings.APINEX_BASE_URL,
+        model=settings.APINEX_MODEL,
+        env_var="APINEX_API_KEY",
+        api_key_getter=lambda: settings.APINEX_API_KEY,
+    ),
 }
 
 
 def choose_model(choice: ModelChoice | str = ModelChoice.FAST) -> ProviderConfig:
-    """Resolve 'Fast' (Groq) or 'Slow' (Gemini) to its provider configuration."""
+    """Resolve 'Fast' (Groq), 'Slow' (Gemini), or 'Apinex' to its provider configuration."""
     if isinstance(choice, ModelChoice):
         return MODEL_CONFIGS[choice]
 
@@ -79,8 +87,10 @@ def choose_model(choice: ModelChoice | str = ModelChoice.FAST) -> ProviderConfig
         return MODEL_CONFIGS[ModelChoice.FAST]
     if normalized == "slow":
         return MODEL_CONFIGS[ModelChoice.SLOW]
+    if normalized == "apinex":
+        return MODEL_CONFIGS[ModelChoice.APINEX]
 
-    raise ValueError(f"Unsupported model choice '{choice}'. Use 'Fast' or 'Slow'.")
+    raise ValueError(f"Unsupported model choice '{choice}'. Use 'Fast', 'Slow', or 'Apinex'.")
 
 
 def _require_api_key(config: ProviderConfig) -> str:
@@ -94,9 +104,13 @@ def get_chat_model(
     mode: ModelChoice | str = ModelChoice.FAST,
     streaming: bool = False,
 ) -> ChatOpenAI:
-    """Build a LangChain ChatOpenAI instance for Fast (Groq) or Slow (Gemini)."""
+    """Build a LangChain ChatOpenAI instance for Fast (Groq), Slow (Gemini), or Apinex."""
     config = choose_model(mode)
     api_key = _require_api_key(config)
+    extra_kwargs: dict[str, Any] = {}
+    if config.provider == "Apinex":
+        extra_kwargs["timeout"] = 20.0
+        extra_kwargs["max_retries"] = 0
     return ChatOpenAI(
         model=config.model,
         api_key=api_key,
@@ -104,6 +118,7 @@ def get_chat_model(
         temperature=0.3,
         max_tokens=2048,
         streaming=streaming,
+        **extra_kwargs,
     )
 
 

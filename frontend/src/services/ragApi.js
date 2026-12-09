@@ -127,7 +127,11 @@ export async function streamAskEvents({
   source = '',
   useRag = false,
   useWebSearch = false,
+  useCodeTools = false,
+  useMemory = true,
   outputFormat = 'markdown',
+  sessionId = '',
+  userId = 'default',
   signal,
   onEvent,
 }) {
@@ -137,9 +141,13 @@ export async function streamAskEvents({
     top_k: String(topK),
     use_rag: String(useRag),
     use_web_search: String(useWebSearch),
+    use_code_tools: String(useCodeTools),
+    use_memory: String(useMemory),
     output_format: outputFormat,
+    user_id: userId,
   });
   if (source) params.set('source', source);
+  if (sessionId) params.set('session_id', sessionId);
 
   const res = await fetch(`${API_BASE}/rag/ask-events?${params.toString()}`, {
     method: 'POST',
@@ -199,6 +207,79 @@ export async function deleteChat(sessionId) {
   const res = await fetch(`${API_BASE}/chats/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',
   });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+/**
+ * Transcribe recorded audio blob into text via Python /voice/stt (Groq Whisper).
+ */
+export async function transcribeAudio({ audioBlob, filename = 'recording.webm', language = '' }) {
+  const form = new FormData();
+  form.append('file', audioBlob, filename);
+  if (language) form.append('language', language);
+
+  const res = await fetch(`${API_BASE}/voice/stt`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+/**
+ * Synthesize spoken WAV audio from text via Python /voice/tts (Gemini TTS).
+ */
+export async function synthesizeSpeech({ text, voice = 'Kore', signal }) {
+  const res = await fetch(`${API_BASE}/voice/tts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, voice }),
+    signal,
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.blob();
+}
+
+/**
+ * Compile and execute code across all supported languages via POST /tools/run-code.
+ */
+export async function runCode({ code, language = 'python', stdin = '' }) {
+  const res = await fetch(`${API_BASE}/tools/run-code`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, language, stdin }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+/**
+ * Execute Python 3 code in the backend's isolated subprocess via POST /tools/run-python.
+ */
+export async function runPythonCode({ code }) {
+  return runCode({ code, language: 'python' });
+}
+
+/**
+ * Extract durable LangMem memories from conversation messages via POST /memory/extract.
+ */
+export async function extractLangMem({ messages, userId = 'default', model = 'Apinex' }) {
+  const res = await fetch(`${API_BASE}/memory/extract`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, user_id: userId, model }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+/**
+ * List stored LangMem entries via GET /memory.
+ */
+export async function listLangMem(userId = 'default') {
+  const params = new URLSearchParams({ user_id: userId });
+  const res = await fetch(`${API_BASE}/memory?${params.toString()}`);
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }

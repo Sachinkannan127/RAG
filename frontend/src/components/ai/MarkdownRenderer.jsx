@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, PanelRightOpen, Play } from 'lucide-react';
+import { isRunnableLanguage } from './CodeContainer';
 
-function CodeBlock({ className = '', children }) {
+function CodeBlock({ className = '', children, onOpenCodeBlock }) {
   const [copied, setCopied] = useState(false);
   const lang = className.replace('language-', '') || 'code';
+  const canRun = isRunnableLanguage(lang);
   const text = String(children).replace(/\n$/, '');
 
   const handleCopy = async () => {
@@ -22,14 +24,36 @@ function CodeBlock({ className = '', children }) {
     <div className="my-3 overflow-hidden rounded-xl border border-stroke-light dark:border-stroke-dark bg-canvas-light dark:bg-canvas-dark">
       <div className="flex items-center justify-between border-b border-stroke-light dark:border-stroke-dark px-3 py-1.5 font-mono text-xs text-ink-light-muted dark:text-ink-dark-muted">
         <span>{lang}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-ink-light dark:hover:text-ink-dark"
-        >
-          {copied ? <Check className="h-3 w-3 text-status-success" /> : <Copy className="h-3 w-3" />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {onOpenCodeBlock && canRun && (
+            <button
+              type="button"
+              onClick={() => onOpenCodeBlock({ code: text, language: lang, autoRun: true })}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-emerald-600 dark:text-status-success hover:bg-status-success/10"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              <span>Run</span>
+            </button>
+          )}
+          {onOpenCodeBlock && (
+            <button
+              type="button"
+              onClick={() => onOpenCodeBlock({ code: text, language: lang, autoRun: false })}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-accent-indigo"
+            >
+              <PanelRightOpen className="h-3 w-3" />
+              <span>Container</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-ink-light dark:hover:text-ink-dark"
+          >
+            {copied ? <Check className="h-3 w-3 text-status-success" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? 'Copied' : 'Copy'}</span>
+          </button>
+        </div>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-ink-light dark:text-ink-dark">
         <code>{text}</code>
@@ -42,7 +66,7 @@ function CodeBlock({ className = '', children }) {
  * Renders structured LLM Markdown (headings, lists, GFM tables, blockquotes, and code blocks)
  * using Tailwind utility classes only.
  */
-export function MarkdownRenderer({ content = '' }) {
+export function MarkdownRenderer({ content = '', onOpenCodeBlock }) {
   return (
     <div className="space-y-3 text-sm leading-relaxed text-ink-light dark:text-ink-dark">
       <ReactMarkdown
@@ -95,7 +119,11 @@ export function MarkdownRenderer({ content = '' }) {
           code: ({ inline, className, children, ...props }) => {
             const isBlock = !inline && (className || String(children).includes('\n'));
             if (isBlock) {
-              return <CodeBlock className={className}>{children}</CodeBlock>;
+              return (
+                <CodeBlock className={className} onOpenCodeBlock={onOpenCodeBlock}>
+                  {children}
+                </CodeBlock>
+              );
             }
             return (
               <code

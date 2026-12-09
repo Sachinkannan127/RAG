@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from app.ai.code_tools import SUPPORTED_LANGUAGES, execute_code, execute_python_snippet
 from app.ai.history import ChatHistoryStore
 from app.ai.llm import ModelChoice, create_chat_stream
 from app.ai.tools import run_keenable_search, run_tavily_search
@@ -16,6 +17,16 @@ class SaveConversationRequest(BaseModel):
     session_id: str = Field(..., min_length=1)
     title: str | None = None
     messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RunPythonRequest(BaseModel):
+    code: str = Field(..., min_length=1)
+
+
+class RunCodeRequest(BaseModel):
+    code: str = Field(..., min_length=1)
+    language: str = Field(default="python")
+    stdin: str = Field(default="")
 
 
 @router.get("/")
@@ -133,5 +144,33 @@ async def web_search_tool(
             "count": len(results),
             "results": results,
         }
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/tools/languages", tags=["Tools"])
+async def list_supported_languages():
+    """Return all programming languages supported by /tools/run-code."""
+    return {"languages": SUPPORTED_LANGUAGES}
+
+
+@router.post("/tools/run-code", tags=["Tools"])
+async def multi_language_code_tool(payload: RunCodeRequest):
+    """Compile and execute code across all supported programming languages."""
+    try:
+        return await run_in_threadpool(execute_code, payload.code, payload.language, payload.stdin)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/tools/run-python", tags=["Tools"])
+async def python_code_tool(payload: RunPythonRequest):
+    """Run Python 3 snippet in an isolated subprocess without .env secrets."""
+    try:
+        return await run_in_threadpool(execute_python_snippet, payload.code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

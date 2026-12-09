@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bot,
+  Code2,
   Database,
   FileText,
   History,
@@ -9,6 +10,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   Plus,
   RefreshCw,
   Search,
@@ -21,15 +23,17 @@ import {
 import {
   AmbientBackground,
   Button,
+  ConnectorsModal,
   Input,
   Modal,
   Textarea,
   useToast,
 } from '../components';
-import { PromptBar, StreamingAnswer, TaskRows } from '../components/ai';
+import { CodeContainer, PromptBar, StreamingAnswer, TaskRows } from '../components/ai';
 import {
   deleteChat,
   deleteSource,
+  extractLangMem,
   getChat,
   ingestFile,
   ingestText,
@@ -37,6 +41,7 @@ import {
   saveChat,
   searchDocuments,
   streamAskEvents,
+  synthesizeSpeech,
 } from '../services/ragApi';
 
 function createSessionId() {
@@ -100,10 +105,17 @@ export function ChatbotHomePage({
   const composerRef = useRef(null);
   const fileInputRef = useRef(null);
   const abortRef = useRef(null);
+  const audioRef = useRef(null);
+  const audioUrlRef = useRef(null);
+  const ttsAbortRef = useRef(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [useRag, setUseRag] = useState(false);
   const [useWebSearch, setUseWebSearch] = useState(true);
+  const [useCodeTools, setUseCodeTools] = useState(true);
+  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState(null);
+  const [speakingStatus, setSpeakingStatus] = useState('idle'); // 'idle' | 'loading' | 'playing'
   const [outputFormat, setOutputFormat] = useState('markdown');
   const [selectedSource, setSelectedSource] = useState('');
   const [sessionId, setSessionId] = useState(() => createSessionId());
@@ -131,7 +143,30 @@ export function ChatbotHomePage({
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
 
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+
+  const [codeContainerOpen, setCodeContainerOpen] = useState(false);
+  const [containerCode, setContainerCode] = useState(
+    'def greet(name: str) -> str:\n    return f"Hello from {name} Code Container!"\n\nprint(greet("AetherRAG"))\n'
+  );
+  const [containerLang, setContainerLang] = useState('python');
+  const [containerTitle, setContainerTitle] = useState('workspace.py');
+  const [containerAutoRun, setContainerAutoRun] = useState(0);
+
+  const openInCodeContainer = useCallback(({ code, language = 'python', autoRun = false } = {}) => {
+    if (typeof code === 'string') {
+      setContainerCode(code);
+    }
+    if (language) {
+      setContainerLang(language);
+      setContainerTitle(`snippet.${language === 'python' || language === 'py' ? 'py' : language}`);
+    }
+    setCodeContainerOpen(true);
+    if (autoRun) {
+      setContainerAutoRun((n) => n + 1);
+    }
+  }, []);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -157,6 +192,72 @@ export function ChatbotHomePage({
     setMessages((prev) => prev.map((m) => (m.id === botMsgId ? updater(m) : m)));
   };
 
+  const stopAudio = useCallback(() => {
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setSpeakingMsgId(null);
+    setSpeakingStatus('idle');
+  }, []);
+
+  useEffect(() => stopAudio, [stopAudio]);
+
+  const handleSpeak = useCallback(
+    async (msgId, text) => {
+      const cleaned = (text || '').trim();
+      if (!cleaned) return;
+
+      if (speakingMsgId === msgId && speakingStatus !== 'idle') {
+        stopAudio();
+        return;
+      }
+
+      stopAudio();
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
+      setSpeakingMsgId(msgId);
+      setSpeakingStatus('loading');
+
+      try {
+        const blob = await synthesizeSpeech({
+          text: cleaned,
+          voice: 'Kore',
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        const url = URL.createObjectURL(blob);
+        audioUrlRef.current = url;
+        const audio = new Audio(url);
+        audioRef.current = audio;
+
+        audio.onended = () => stopAudio();
+        audio.onerror = () => {
+          stopAudio();
+          notify({ variant: 'danger', title: 'Audio playback failed' });
+        };
+
+        setSpeakingStatus('playing');
+        await audio.play();
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          stopAudio();
+          notify({ variant: 'danger', title: 'TTS failed', description: err.message });
+        }
+      }
+    },
+    [speakingMsgId, speakingStatus, stopAudio, notify]
+  );
+
   const sendPrompt = useCallback(
     async (textToSend) => {
       const trimmed = textToSend.trim();
@@ -167,6 +268,7 @@ export function ChatbotHomePage({
       const activeMode = model;
       const activeRag = useRag;
       const activeWeb = useWebSearch;
+      const activeCode = useCodeTools;
       const activeFormat = outputFormat;
       const activeSessionId = sessionId;
 
@@ -179,6 +281,7 @@ export function ChatbotHomePage({
         model: activeMode,
         useRag: activeRag,
         useWebSearch: activeWeb,
+        useCodeTools: activeCode,
         outputFormat: activeFormat,
         source: selectedSource,
         steps: [],
@@ -202,7 +305,11 @@ export function ChatbotHomePage({
           source: selectedSource,
           useRag: activeRag,
           useWebSearch: activeWeb,
+          useCodeTools: activeCode,
+          useMemory: true,
           outputFormat: activeFormat,
+          sessionId,
+          userId: 'default',
           signal: controller.signal,
           onEvent: (evt) => {
             if (evt.type === 'step') {
@@ -233,6 +340,31 @@ export function ChatbotHomePage({
             messages: [...priorMessages, userMsg, botSnapshot],
           });
           refreshHistory();
+
+          const assistantSummary = botSnapshot.structured
+            ? botSnapshot.structured.summary || JSON.stringify(botSnapshot.structured)
+            : botSnapshot.content;
+          await extractLangMem({
+            userId: 'default',
+            model: 'Apinex',
+            messages: [
+              { role: 'user', content: trimmed },
+              { role: 'assistant', content: assistantSummary },
+            ],
+          }).catch(() => {});
+
+          if (autoSpeak) {
+            const spokenText = botSnapshot.structured
+              ? [
+                botSnapshot.structured.title,
+                botSnapshot.structured.summary,
+                ...(botSnapshot.structured.key_points || []),
+              ]
+                .filter(Boolean)
+                .join('. ')
+              : botSnapshot.content;
+            handleSpeak(botMsgId, spokenText);
+          }
         }
       } catch (err) {
         if (err.name !== 'AbortError') {
@@ -254,7 +386,21 @@ export function ChatbotHomePage({
         composerRef.current?.focus();
       }
     },
-    [isStreaming, model, useRag, useWebSearch, outputFormat, selectedSource, sessionId, messages, refreshHistory, notify]
+    [
+      isStreaming,
+      model,
+      useRag,
+      useWebSearch,
+      useCodeTools,
+      autoSpeak,
+      outputFormat,
+      selectedSource,
+      sessionId,
+      messages,
+      refreshHistory,
+      handleSpeak,
+      notify,
+    ]
   );
 
   const handleRegenerate = () => {
@@ -442,12 +588,11 @@ export function ChatbotHomePage({
 
       {/* Claude-style Left Sidebar */}
       <aside
-        className={`relative z-10 flex shrink-0 flex-col border-r border-stroke-light dark:border-stroke-dark bg-surface-light/85 dark:bg-surface-dark/85 backdrop-blur-xl transition-all duration-200 ${
-          sidebarOpen ? 'w-72' : 'w-16'
-        }`}
+        className={`relative z-10 flex h-full min-h-0 shrink-0 flex-col border-r border-stroke-light dark:border-stroke-dark bg-surface-light/85 dark:bg-surface-dark/85 backdrop-blur-xl transition-all duration-200 ${sidebarOpen ? 'w-72' : 'w-16'
+          }`}
       >
         {/* Sidebar Header */}
-        <div className="flex items-center justify-between px-3 py-3.5 border-b border-stroke-light/60 dark:border-stroke-dark/60">
+        <div className="flex shrink-0 items-center justify-between px-3 py-3.5 border-b border-stroke-light/60 dark:border-stroke-dark/60">
           {sidebarOpen && (
             <button
               type="button"
@@ -477,7 +622,7 @@ export function ChatbotHomePage({
         </div>
 
         {/* New Chat Button */}
-        <div className="p-3">
+        <div className="shrink-0 p-3">
           {sidebarOpen ? (
             <Button variant="secondary" size="sm" className="w-full justify-start" onClick={handleNewChat}>
               <Plus className="h-4 w-4 text-accent-gold" />
@@ -496,15 +641,20 @@ export function ChatbotHomePage({
           )}
         </div>
 
-        {/* Scrollable Sidebar Body */}
+        {/* Independently Scrollable Message History + Bottom Knowledge Base */}
         {sidebarOpen ? (
-          <div className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
-            {/* Recents (Past Saved Messages) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
+          <div className="flex flex-1 min-h-0 flex-col">
+            {/* Scrollable Message History (Recents) */}
+            <div className="flex flex-1 min-h-0 flex-col px-3 pb-2">
+              <div className="flex shrink-0 items-center justify-between pb-2">
                 <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider text-ink-light-muted dark:text-ink-dark-muted">
                   <History className="h-3.5 w-3.5 text-accent-indigo" />
-                  Recents
+                  <span>Recents</span>
+                  {chatHistory.length > 0 && (
+                    <span className="rounded-full bg-canvas-light dark:bg-canvas-dark px-1.5 py-0.5 text-[10px]">
+                      {chatHistory.length}
+                    </span>
+                  )}
                 </span>
                 <Button
                   variant="ghost"
@@ -517,17 +667,19 @@ export function ChatbotHomePage({
                 </Button>
               </div>
 
-              <div className="space-y-1">
+              <div
+                aria-label="Saved message history"
+                className="sidebar-scroll flex-1 min-h-0 space-y-1 overflow-y-auto overscroll-contain pr-1"
+              >
                 {chatHistory.map((item) => {
                   const active = item.session_id === sessionId && messages.length > 0;
                   return (
                     <div
                       key={item.session_id}
-                      className={`group flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs transition-colors ${
-                        active
-                          ? 'bg-accent-indigo/15 text-accent-indigo'
-                          : 'text-ink-light dark:text-ink-dark hover:bg-canvas-light dark:hover:bg-canvas-dark'
-                      }`}
+                      className={`group flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs transition-colors ${active
+                        ? 'bg-accent-indigo/15 text-accent-indigo'
+                        : 'text-ink-light dark:text-ink-dark hover:bg-canvas-light dark:hover:bg-canvas-dark'
+                        }`}
                     >
                       <button
                         type="button"
@@ -557,8 +709,8 @@ export function ChatbotHomePage({
               </div>
             </div>
 
-            {/* Knowledge Base Sources */}
-            <div className="space-y-2.5 border-t border-stroke-light/60 dark:border-stroke-dark/60 pt-4">
+            {/* Pinned Knowledge Base Sources Drawer */}
+            <div className="shrink-0 space-y-2.5 border-t border-stroke-light/60 dark:border-stroke-dark/60 px-3 py-3">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider text-ink-light-muted dark:text-ink-dark-muted">
                   <Database className="h-3.5 w-3.5 text-accent-gold" />
@@ -603,15 +755,14 @@ export function ChatbotHomePage({
 
               {ingestTasks.length > 0 && <TaskRows tasks={ingestTasks} />}
 
-              <div className="space-y-1 pt-1">
+              <div className="sidebar-scroll max-h-40 space-y-1 overflow-y-auto overscroll-contain pr-1 pt-0.5">
                 <button
                   type="button"
                   onClick={() => setSelectedSource('')}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors ${
-                    selectedSource === ''
-                      ? 'bg-accent-indigo/15 font-medium text-accent-indigo'
-                      : 'text-ink-light-muted hover:bg-canvas-light dark:text-ink-dark-muted dark:hover:bg-canvas-dark'
-                  }`}
+                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors ${selectedSource === ''
+                    ? 'bg-accent-indigo/15 font-medium text-accent-indigo'
+                    : 'text-ink-light-muted hover:bg-canvas-light dark:text-ink-dark-muted dark:hover:bg-canvas-dark'
+                    }`}
                 >
                   <span>All sources</span>
                   <span className="font-mono">{sources.length}</span>
@@ -622,11 +773,10 @@ export function ChatbotHomePage({
                   return (
                     <div
                       key={src}
-                      className={`group flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs transition-colors ${
-                        active
-                          ? 'bg-accent-indigo/15 text-accent-indigo'
-                          : 'text-ink-light dark:text-ink-dark hover:bg-canvas-light dark:hover:bg-canvas-dark'
-                      }`}
+                      className={`group flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs transition-colors ${active
+                        ? 'bg-accent-indigo/15 text-accent-indigo'
+                        : 'text-ink-light dark:text-ink-dark hover:bg-canvas-light dark:hover:bg-canvas-dark'
+                        }`}
                     >
                       <button
                         type="button"
@@ -705,9 +855,32 @@ export function ChatbotHomePage({
             <span>·</span>
             <span>{useRag ? selectedSource || 'All MongoDB sources' : 'Direct LLM'}</span>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => setIngestModalOpen(true)}>
-            Add Text
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setIngestModalOpen(true)}>
+              Add Text
+            </Button>
+            <Button
+              variant={codeContainerOpen ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setCodeContainerOpen((prev) => !prev)}
+              aria-label="Toggle Code Container"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Code Container</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onNavigate?.('connectors')}
+              aria-label="Open Connectors"
+            >
+              <Plug className="h-3.5 w-3.5 text-accent-indigo" />
+              <span>Connectors</span>
+              <span className="rounded-full bg-accent-gold/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-accent-gold">
+                Soon
+              </span>
+            </Button>
+          </div>
         </header>
 
         {isEmpty ? (
@@ -741,6 +914,11 @@ export function ChatbotHomePage({
                 onToggleRag={setUseRag}
                 useWebSearch={useWebSearch}
                 onToggleWebSearch={setUseWebSearch}
+                useCodeTools={useCodeTools}
+                onToggleCodeTools={setUseCodeTools}
+                autoSpeak={autoSpeak}
+                onToggleAutoSpeak={setAutoSpeak}
+                onVoiceError={(msg) => notify({ variant: 'danger', title: 'Voice input error', description: msg })}
                 outputFormat={outputFormat}
                 onOutputFormatChange={setOutputFormat}
                 sources={sources}
@@ -748,6 +926,8 @@ export function ChatbotHomePage({
                 onSelectSource={setSelectedSource}
                 onUploadClick={() => fileInputRef.current?.click()}
                 onOpenSearch={() => setSearchModalOpen(true)}
+                onOpenCodeContainer={() => setCodeContainerOpen(true)}
+                onOpenConnectors={() => setConnectorsOpen(true)}
                 composerRef={composerRef}
               />
 
@@ -804,6 +984,9 @@ export function ChatbotHomePage({
                             isLast={isLastAssistant}
                             onCopy={handleCopy}
                             copied={copiedId === msg.id}
+                            onSpeak={handleSpeak}
+                            speakingState={speakingMsgId === msg.id ? speakingStatus : 'idle'}
+                            onOpenCodeBlock={openInCodeContainer}
                             onRegenerate={handleRegenerate}
                             onFollowUp={sendPrompt}
                           />
@@ -831,6 +1014,11 @@ export function ChatbotHomePage({
                 onToggleRag={setUseRag}
                 useWebSearch={useWebSearch}
                 onToggleWebSearch={setUseWebSearch}
+                useCodeTools={useCodeTools}
+                onToggleCodeTools={setUseCodeTools}
+                autoSpeak={autoSpeak}
+                onToggleAutoSpeak={setAutoSpeak}
+                onVoiceError={(msg) => notify({ variant: 'danger', title: 'Voice input error', description: msg })}
                 outputFormat={outputFormat}
                 onOutputFormatChange={setOutputFormat}
                 sources={sources}
@@ -838,12 +1026,25 @@ export function ChatbotHomePage({
                 onSelectSource={setSelectedSource}
                 onUploadClick={() => fileInputRef.current?.click()}
                 onOpenSearch={() => setSearchModalOpen(true)}
+                onOpenCodeContainer={() => setCodeContainerOpen(true)}
+                onOpenConnectors={() => setConnectorsOpen(true)}
                 composerRef={composerRef}
               />
             </div>
           </>
         )}
       </main>
+
+      <CodeContainer
+        isOpen={codeContainerOpen}
+        code={containerCode}
+        language={containerLang}
+        title={containerTitle}
+        autoRunTick={containerAutoRun}
+        onChangeCode={setContainerCode}
+        onChangeLanguage={setContainerLang}
+        onClose={() => setCodeContainerOpen(false)}
+      />
 
       {/* Paste Raw Text Modal */}
       <Modal
@@ -937,6 +1138,19 @@ export function ChatbotHomePage({
           ))}
         </div>
       </Modal>
+
+      {/* Connectors Catalog Modal */}
+      <ConnectorsModal
+        isOpen={connectorsOpen}
+        onClose={() => setConnectorsOpen(false)}
+        onSelectConnector={(item) =>
+          notify({
+            variant: 'info',
+            title: `${item.name} · Coming Soon`,
+            description: `${item.category} integration is on the roadmap.`,
+          })
+        }
+      />
 
       {/* Delete Confirmation Modal */}
       <Modal

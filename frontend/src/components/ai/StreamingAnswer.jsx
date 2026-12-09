@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, Database, RotateCcw } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Database,
+  Loader2,
+  RotateCcw,
+  Square,
+  Volume2,
+} from 'lucide-react';
 import { ContextCards } from './ContextCards';
 import { LoadingState } from './LoadingState';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -22,6 +33,9 @@ export function StreamingAnswer({
   isLast = false,
   onCopy,
   copied = false,
+  onSpeak,
+  speakingState = 'idle',
+  onOpenCodeBlock,
   onRegenerate,
   onFollowUp,
 }) {
@@ -38,6 +52,9 @@ export function StreamingAnswer({
       : DEFAULT_FOLLOWUPS;
 
   const copyPayload = structured ? JSON.stringify(structured, null, 2) : message.content;
+  const speakPayload = structured
+    ? [structured.title, structured.summary, ...(structured.key_points || [])].filter(Boolean).join('. ')
+    : message.content;
 
   return (
     <div className="space-y-3">
@@ -64,7 +81,7 @@ export function StreamingAnswer({
       ) : (
         message.content && (
           <div>
-            <MarkdownRenderer content={message.content} />
+            <MarkdownRenderer content={message.content} onOpenCodeBlock={onOpenCodeBlock} />
             {isStreaming && (
               <span
                 aria-hidden="true"
@@ -100,6 +117,36 @@ export function StreamingAnswer({
           </div>
 
           <div className="flex items-center gap-1">
+            {onSpeak && speakPayload && (
+              <button
+                type="button"
+                onClick={() => onSpeak(message.id, speakPayload)}
+                aria-label={speakingState === 'playing' ? 'Stop speaking' : 'Listen to response (TTS)'}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${
+                  speakingState === 'playing'
+                    ? 'bg-accent-indigo/15 text-accent-indigo'
+                    : 'text-ink-light-muted hover:bg-surface-light hover:text-ink-light dark:text-ink-dark-muted dark:hover:bg-surface-dark dark:hover:text-ink-dark'
+                }`}
+              >
+                {speakingState === 'loading' ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-indigo" />
+                    <span>Loading</span>
+                  </>
+                ) : speakingState === 'playing' ? (
+                  <>
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>Stop</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-3.5 w-3.5" />
+                    <span>Listen</span>
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onCopy?.(message.id, copyPayload)}

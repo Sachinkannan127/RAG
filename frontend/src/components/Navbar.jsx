@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquare, Moon, Sparkles, Sun } from 'lucide-react';
+import { MessageSquare, Moon, Plug, Sparkles, Sun } from 'lucide-react';
 import { Button } from './Button';
 
 /**
@@ -11,6 +11,7 @@ export function Navbar({
   currentPage = 'welcome',
   onNavigate,
   onOpenIngestModal,
+  onOpenConnectors,
 }) {
   const isWelcome = currentPage === 'welcome';
 
@@ -41,6 +42,15 @@ export function Navbar({
 
         {/* Actions */}
         <div className="flex items-center gap-2 sm:gap-3">
+          {onOpenConnectors && (
+            <Button variant="secondary" size="sm" onClick={onOpenConnectors}>
+              <Plug className="h-3.5 w-3.5 text-accent-indigo" />
+              <span className="hidden sm:inline">Connectors</span>
+              <span className="rounded-full bg-accent-gold/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-accent-gold">
+                Soon
+              </span>
+            </Button>
+          )}
           {isWelcome ? (
             <Button variant="primary" size="sm" onClick={() => onNavigate?.('chat')}>
               <MessageSquare className="h-4 w-4" />
