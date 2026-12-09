@@ -3,6 +3,7 @@ const BASE_PATH = self.location.pathname.replace(/sw\.js$/, '');
 const APP_SHELL_ASSETS = [
   BASE_PATH,
   `${BASE_PATH}manifest.webmanifest`,
+  `${BASE_PATH}favicon.ico`,
   `${BASE_PATH}favicon.svg`,
   `${BASE_PATH}pwa-192.png`,
   `${BASE_PATH}pwa-512.png`,
