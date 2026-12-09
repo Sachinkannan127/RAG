@@ -60,8 +60,13 @@ class Settings:
     ).strip() or None
     CLERK_AUTHORIZED_PARTIES: list[str] = [
         origin.strip()
+        for origin in os.getenv("CLERK_AUTHORIZED_PARTIES", "").split(",")
+        if origin.strip()
+    ]
+    CORS_ALLOW_ORIGINS: list[str] = [
+        origin.strip()
         for origin in os.getenv(
-            "CLERK_AUTHORIZED_PARTIES",
+            "CORS_ALLOW_ORIGINS",
             "http://localhost:5173,http://127.0.0.1:5173",
         ).split(",")
         if origin.strip()

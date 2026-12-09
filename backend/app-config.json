@@ -1,0 +1,6 @@
+{
+  "command": "python server.py",
+  "build_path": ".",
+  "stack": "python_3_11",
+  "env_variables": {}
+}

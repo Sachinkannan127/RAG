@@ -1,11 +1,12 @@
-const CACHE_NAME = 'aetherrag-pwa-v1';
+const CACHE_NAME = 'aetherrag-pwa-v2';
+const BASE_PATH = self.location.pathname.replace(/sw\.js$/, '');
 const APP_SHELL_ASSETS = [
-  '/',
-  '/manifest.webmanifest',
-  '/favicon.svg',
-  '/pwa-192.png',
-  '/pwa-512.png',
-  '/apple-touch-icon.png',
+  BASE_PATH,
+  `${BASE_PATH}manifest.webmanifest`,
+  `${BASE_PATH}favicon.svg`,
+  `${BASE_PATH}pwa-192.png`,
+  `${BASE_PATH}pwa-512.png`,
+  `${BASE_PATH}apple-touch-icon.png`,
 ];
 
 self.addEventListener('install', (event) => {
@@ -47,16 +48,16 @@ self.addEventListener('fetch', (event) => {
       fetch(request)
         .then((res) => {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/', copy)).catch(() => {});
+          caches.open(CACHE_NAME).then((cache) => cache.put(BASE_PATH, copy)).catch(() => {});
           return res;
         })
-        .catch(() => caches.match('/'))
+        .catch(() => caches.match(BASE_PATH))
     );
     return;
   }
 
   // Cache-first for static built assets & icons
-  if (url.pathname.startsWith('/assets/') || APP_SHELL_ASSETS.includes(url.pathname)) {
+  if (url.pathname.startsWith(`${BASE_PATH}assets/`) || APP_SHELL_ASSETS.includes(url.pathname)) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>

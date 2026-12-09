@@ -1,4 +1,6 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8080';
+const API_BASE =
+  (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '') ||
+  (import.meta.env.DEV ? 'http://127.0.0.1:8080' : '');
 const ACCESS_TOKEN_KEY = 'aether-access-token';
 const REFRESH_TOKEN_KEY = 'aether-refresh-token';
 const GUEST_USER_ID_KEY = 'aether-guest-user-id';

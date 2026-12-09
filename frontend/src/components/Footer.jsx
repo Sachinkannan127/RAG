@@ -3,7 +3,7 @@ import React from 'react';
 /**
  * Minimal footer displaying architecture credits and API documentation link.
  */
-export function Footer({ apiUrl = 'http://127.0.0.1:8080' }) {
+export function Footer({ apiUrl = '' }) {
   return (
     <footer className="relative z-10 mt-16 border-t border-stroke-light dark:border-stroke-dark bg-surface-light/50 dark:bg-surface-dark/40 transition-colors duration-200">
       <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-4 py-8 text-xs text-ink-light-muted dark:text-ink-dark-muted sm:flex-row sm:items-center sm:px-6 lg:px-8">
