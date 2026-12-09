@@ -19,10 +19,20 @@ mimetypes.add_type("image/svg+xml", ".svg")
 
 app = FastAPI(title="AetherRAG API")
 
+_DEFAULT_ORIGIN_REGEX = (
+    r"^https?://("
+    r".*\.(vercel\.app|onrender\.com|catalystserverless\.(com|in|eu|au|jp)"
+    r"|zohocatalyst\.(com|in|eu|au|jp)|onslate\.in)"
+    r"|localhost|127\.0\.0\.1"
+    r")(:\d+)?$"
+)
+_EXPLICIT_ORIGINS = [origin for origin in settings.CORS_ALLOW_ORIGINS if origin != "*"]
+_ORIGIN_REGEX = r"^https?://.*$" if "*" in settings.CORS_ALLOW_ORIGINS else _DEFAULT_ORIGIN_REGEX
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ALLOW_ORIGINS,
-    allow_origin_regex=r"^https?://(.*\.(catalystserverless\.(com|in|eu|au|jp)|zohocatalyst\.(com|in|eu|au|jp)|onslate\.in)|localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origins=_EXPLICIT_ORIGINS,
+    allow_origin_regex=_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
