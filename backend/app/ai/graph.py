@@ -1,6 +1,4 @@
-import asyncio
 from collections.abc import AsyncIterator
-import re
 import time
 from typing import Annotated, Any, TypedDict
 from uuid import uuid4
@@ -43,6 +41,7 @@ class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
     tool_round: int
     max_tool_rounds: int
+    streamed_live: bool
     final_answer: str | None
     structured_answer: dict[str, Any] | None
 
@@ -102,6 +101,7 @@ async def retrieve_node(state: AgentState) -> dict[str, Any]:
         query_vec,
         state.get("top_k", 5),
         state.get("source"),
+        state.get("user_id") or "default",
     )
     _emit({
         "type": "step",
@@ -148,6 +148,7 @@ async def prepare_node(state: AgentState) -> dict[str, Any]:
         "system_prompt": prompt_with_clock,
         "messages": [HumanMessage(content=state["question"])],
         "tool_round": 0,
+        "streamed_live": False,
         "final_answer": None,
         "structured_answer": None,
     }
@@ -206,14 +207,71 @@ async def agent_node(state: AgentState) -> dict[str, Any]:
         enable_memory_tools=use_memory,
         user_id=state.get("user_id") or "default",
     )
-    base_llm = get_chat_model(state["model"], streaming=False)
-    if tools and tool_round + 1 < max_rounds:
-        ai_msg = await base_llm.bind_tools(tools).ainvoke(_model_messages(state))
-    else:
-        ai_msg = await base_llm.ainvoke(_synthesis_messages(state))
-    tool_calls = getattr(ai_msg, "tool_calls", None) or []
+    can_stream = state.get("output_format") != OutputFormat.JSON.value
+    base_llm = get_chat_model(state["model"], streaming=can_stream)
+    runnable = (
+        base_llm.bind_tools(tools)
+        if (tools and tool_round + 1 < max_rounds)
+        else base_llm
+    )
+    prompt_msgs = _model_messages(state) if (tools and tool_round + 1 < max_rounds) else _synthesis_messages(state)
 
-    if not tool_calls:
+    if not can_stream:
+        ai_msg = await runnable.ainvoke(prompt_msgs)
+        tool_calls = getattr(ai_msg, "tool_calls", None) or []
+        if not tool_calls:
+            _emit({
+                "type": "step",
+                "step": "tools_check",
+                "label": "Tool execution complete" if tool_round > 0 else "Answered directly without tool calls",
+                "status": "completed",
+            })
+        return {
+            "messages": [ai_msg],
+            "tool_round": tool_round + 1,
+            "streamed_live": False,
+        }
+
+    gathered = None
+    saw_tool_calls = False
+    started_generate = False
+    t_gen = time.perf_counter()
+
+    async for chunk in runnable.astream(prompt_msgs):
+        gathered = chunk if gathered is None else gathered + chunk
+        if getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None):
+            saw_tool_calls = True
+            continue
+        delta = str(getattr(chunk, "content", "") or "")
+        if not saw_tool_calls and delta:
+            if not started_generate:
+                started_generate = True
+                _emit({
+                    "type": "step",
+                    "step": "tools_check",
+                    "label": "Tool execution complete" if tool_round > 0 else "Answered directly without tool calls",
+                    "status": "completed",
+                })
+                engine = _engine_label(state["model"])
+                _emit({
+                    "type": "step",
+                    "step": "generate",
+                    "label": f"Generating {state['output_format']} · {state['model']} ({engine})",
+                    "status": "running",
+                })
+            _emit({"type": "token", "text": delta})
+
+    final_calls = getattr(gathered, "tool_calls", None) or [] if gathered is not None else []
+    ai_msg = (
+        AIMessage(
+            content=str(getattr(gathered, "content", "") or ""),
+            tool_calls=final_calls,
+        )
+        if gathered is not None
+        else AIMessage(content="")
+    )
+
+    if not final_calls and not started_generate:
         _emit({
             "type": "step",
             "step": "tools_check",
@@ -221,9 +279,20 @@ async def agent_node(state: AgentState) -> dict[str, Any]:
             "status": "completed",
         })
 
+    if not final_calls and started_generate:
+        engine = _engine_label(state["model"])
+        _emit({
+            "type": "step",
+            "step": "generate",
+            "label": f"Generated {state['output_format']} · {state['model']} ({engine})",
+            "status": "completed",
+            "ms": round((time.perf_counter() - t_gen) * 1000),
+        })
+
     return {
         "messages": [ai_msg],
         "tool_round": tool_round + 1,
+        "streamed_live": bool(started_generate and not final_calls),
     }
 
 
@@ -329,7 +398,15 @@ async def direct_stream_node(state: AgentState) -> dict[str, Any]:
 
 
 async def emit_answer_node(state: AgentState) -> dict[str, Any]:
-    """Emit the agent's Markdown answer (or stream final synthesis if tool loop capped)."""
+    """Emit the agent's Markdown answer immediately (or stream synthesis if needed)."""
+    messages = _model_messages(state)
+    last = messages[-1] if messages else None
+    has_calls = bool(getattr(last, "tool_calls", None)) if last else False
+    ready_text = str(last.content or "").strip() if (last and isinstance(last, AIMessage) and not has_calls) else ""
+
+    if state.get("streamed_live") and ready_text:
+        return {"final_answer": ready_text}
+
     mode = state["model"]
     engine = _engine_label(mode)
     _emit({
@@ -340,16 +417,9 @@ async def emit_answer_node(state: AgentState) -> dict[str, Any]:
     })
     t0 = time.perf_counter()
 
-    messages = _model_messages(state)
-    last = messages[-1] if messages else None
-    has_calls = bool(getattr(last, "tool_calls", None)) if last else False
-    ready_text = str(last.content or "").strip() if (last and isinstance(last, AIMessage) and not has_calls) else ""
-
     full_text = ready_text
     if ready_text:
-        for word_chunk in re.findall(r"\S+\s*", ready_text):
-            _emit({"type": "token", "text": word_chunk})
-            await asyncio.sleep(0.015)
+        _emit({"type": "token", "text": ready_text})
     else:
         chain = get_chat_model(mode, streaming=True) | StrOutputParser()
         chunks: list[str] = []
@@ -503,6 +573,7 @@ def _initial_state(
         "messages": [],
         "tool_round": 0,
         "max_tool_rounds": max_tool_rounds,
+        "streamed_live": False,
         "final_answer": None,
         "structured_answer": None,
     }

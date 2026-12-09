@@ -1,6 +1,13 @@
 import React from 'react';
-import { MessageSquare, Moon, Plug, Sparkles, Sun } from 'lucide-react';
+import {
+  MessageSquare,
+  Moon,
+  Plug,
+  Sparkles,
+  Sun,
+} from 'lucide-react';
 import { Button } from './Button';
+import { ClerkAuthControls } from './ClerkAuthControls';
 
 /**
  * Glassmorphism top navigation bar with brand home link, page action, and dark/light toggle.
@@ -74,6 +81,7 @@ export function Navbar({
               <Moon className="h-4 w-4 text-accent-indigo" />
             )}
           </Button>
+          <ClerkAuthControls />
         </div>
       </div>
     </nav>

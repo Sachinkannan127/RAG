@@ -1,4 +1,138 @@
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8080';
+const ACCESS_TOKEN_KEY = 'aether-access-token';
+const REFRESH_TOKEN_KEY = 'aether-refresh-token';
+const GUEST_USER_ID_KEY = 'aether-guest-user-id';
+
+let activeUserIdMemory = null;
+
+export function getOrCreateGuestUserId() {
+  if (typeof window === 'undefined') return 'anon-server';
+  try {
+    let existing = window.localStorage.getItem(GUEST_USER_ID_KEY);
+    if (!existing) {
+      const randomPart =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      existing = `anon-${randomPart}`;
+      window.localStorage.setItem(GUEST_USER_ID_KEY, existing);
+    }
+    return existing;
+  } catch {
+    return 'anon-session';
+  }
+}
+
+export function setActiveUserId(userId) {
+  activeUserIdMemory = (userId || '').trim() || getOrCreateGuestUserId();
+}
+
+export function getActiveUserId() {
+  return activeUserIdMemory || getOrCreateGuestUserId();
+}
+
+export function getStoredAuthTokens() {
+  if (typeof window === 'undefined') return { accessToken: null, refreshToken: null };
+  try {
+    return {
+      accessToken: window.localStorage.getItem(ACCESS_TOKEN_KEY),
+      refreshToken: window.localStorage.getItem(REFRESH_TOKEN_KEY),
+    };
+  } catch {
+    return { accessToken: null, refreshToken: null };
+  }
+}
+
+export function setAuthTokens({ accessToken, refreshToken }) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (accessToken) window.localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+    if (refreshToken) window.localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthTokens() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+    window.localStorage.removeItem(REFRESH_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function refreshAuthTokens() {
+  const { refreshToken } = getStoredAuthTokens();
+  if (!refreshToken) return null;
+
+  const res = await fetch(`${API_BASE}/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  if (!res.ok) {
+    clearAuthTokens();
+    return null;
+  }
+  const data = await res.json();
+  setAuthTokens({
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+  });
+  return data;
+}
+
+export async function exchangeClerkToken(clerkToken) {
+  if (!clerkToken) return null;
+  const res = await fetch(`${API_BASE}/auth/token`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${clerkToken}` },
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  setAuthTokens({
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+  });
+  return data;
+}
+
+export async function revokeAuthSession() {
+  const { refreshToken } = getStoredAuthTokens();
+  clearAuthTokens();
+  if (!refreshToken) return;
+  try {
+    await fetch(`${API_BASE}/auth/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+  } catch {
+    // ignore network errors on logout
+  }
+}
+
+export async function authFetch(url, options = {}) {
+  const { accessToken } = getStoredAuthTokens();
+  const headers = new Headers(options.headers || {});
+  if (accessToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${accessToken}`);
+  }
+  if (!headers.has('X-User-Id')) {
+    headers.set('X-User-Id', getActiveUserId());
+  }
+  let res = await fetch(url, { ...options, headers });
+  if (res.status === 401) {
+    const refreshed = await refreshAuthTokens();
+    if (refreshed?.access_token) {
+      headers.set('Authorization', `Bearer ${refreshed.access_token}`);
+      res = await fetch(url, { ...options, headers });
+    }
+  }
+  return res;
+}
 
 async function parseError(response) {
   try {
@@ -14,29 +148,39 @@ export async function checkHealth() {
   return res.ok;
 }
 
-export async function listSources() {
-  const res = await fetch(`${API_BASE}/rag/sources`);
+export async function listSources(userId = getActiveUserId()) {
+  const params = new URLSearchParams();
+  if (userId) params.set('user_id', userId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/rag/sources${qs}`);
   if (!res.ok) throw new Error(await parseError(res));
   const data = await res.json();
   return data.sources || [];
 }
 
-export async function deleteSource(source) {
-  const res = await fetch(`${API_BASE}/rag/sources/${encodeURIComponent(source)}`, {
+export async function deleteSource(source, userId = getActiveUserId()) {
+  const params = new URLSearchParams();
+  if (userId) params.set('user_id', userId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/rag/sources/${encodeURIComponent(source)}${qs}`, {
     method: 'DELETE',
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
-export async function ingestFile(file, { chunkSize = 1000, chunkOverlap = 200, replaceExisting = true } = {}) {
+export async function ingestFile(
+  file,
+  { chunkSize = 1000, chunkOverlap = 200, replaceExisting = true, userId = getActiveUserId() } = {}
+) {
   const form = new FormData();
   form.append('file', file);
   form.append('chunk_size', String(chunkSize));
   form.append('chunk_overlap', String(chunkOverlap));
   form.append('replace_existing', String(replaceExisting));
+  if (userId) form.append('user_id', userId);
 
-  const res = await fetch(`${API_BASE}/rag/ingest-file`, {
+  const res = await authFetch(`${API_BASE}/rag/ingest-file`, {
     method: 'POST',
     body: form,
   });
@@ -50,8 +194,9 @@ export async function ingestText({
   chunkSize = 1000,
   chunkOverlap = 200,
   replaceExisting = true,
+  userId = getActiveUserId(),
 }) {
-  const res = await fetch(`${API_BASE}/rag/ingest-text`, {
+  const res = await authFetch(`${API_BASE}/rag/ingest-text`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -60,20 +205,22 @@ export async function ingestText({
       chunk_size: Number(chunkSize),
       chunk_overlap: Number(chunkOverlap),
       replace_existing: Boolean(replaceExisting),
+      user_id: userId,
     }),
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
-export async function searchDocuments({ query, topK = 5, source = '' }) {
-  const res = await fetch(`${API_BASE}/rag/search`, {
+export async function searchDocuments({ query, topK = 5, source = '', userId = getActiveUserId() }) {
+  const res = await authFetch(`${API_BASE}/rag/search`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       query,
       top_k: Number(topK),
       source: source || null,
+      user_id: userId,
     }),
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -89,6 +236,7 @@ export async function streamAsk({
   topK = 5,
   source = '',
   useRag = false,
+  userId = getActiveUserId(),
   signal,
   onChunk,
 }) {
@@ -96,10 +244,11 @@ export async function streamAsk({
   if (useRag) {
     params.set('top_k', String(topK));
     if (source) params.set('source', source);
+    if (userId) params.set('user_id', userId);
   }
 
   const endpoint = useRag ? `${API_BASE}/rag/ask` : `${API_BASE}/ask`;
-  const res = await fetch(`${endpoint}?${params.toString()}`, {
+  const res = await authFetch(`${endpoint}?${params.toString()}`, {
     method: 'POST',
     signal,
   });
@@ -149,7 +298,7 @@ export async function streamAskEvents({
   if (source) params.set('source', source);
   if (sessionId) params.set('session_id', sessionId);
 
-  const res = await fetch(`${API_BASE}/rag/ask-events?${params.toString()}`, {
+  const res = await authFetch(`${API_BASE}/rag/ask-events?${params.toString()}`, {
     method: 'POST',
     signal,
   });
@@ -180,31 +329,39 @@ export async function streamAskEvents({
   }
 }
 
-export async function listChats(limit = 30) {
-  const res = await fetch(`${API_BASE}/chats?limit=${limit}`);
+export async function listChats(limit = 30, userId = getActiveUserId()) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (userId) params.set('user_id', userId);
+  const res = await authFetch(`${API_BASE}/chats?${params.toString()}`);
   if (!res.ok) throw new Error(await parseError(res));
   const data = await res.json();
   return data.conversations || [];
 }
 
-export async function getChat(sessionId) {
-  const res = await fetch(`${API_BASE}/chats/${encodeURIComponent(sessionId)}`);
+export async function getChat(sessionId, userId = getActiveUserId()) {
+  const params = new URLSearchParams();
+  if (userId) params.set('user_id', userId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/chats/${encodeURIComponent(sessionId)}${qs}`);
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
-export async function saveChat({ sessionId, title = null, messages = [] }) {
-  const res = await fetch(`${API_BASE}/chats/save`, {
+export async function saveChat({ sessionId, title = null, messages = [], userId = getActiveUserId() }) {
+  const res = await authFetch(`${API_BASE}/chats/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, title, messages }),
+    body: JSON.stringify({ session_id: sessionId, title, messages, user_id: userId }),
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
-export async function deleteChat(sessionId) {
-  const res = await fetch(`${API_BASE}/chats/${encodeURIComponent(sessionId)}`, {
+export async function deleteChat(sessionId, userId = getActiveUserId()) {
+  const params = new URLSearchParams();
+  if (userId) params.set('user_id', userId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/chats/${encodeURIComponent(sessionId)}${qs}`, {
     method: 'DELETE',
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -265,7 +422,7 @@ export async function runPythonCode({ code }) {
  * Extract durable LangMem memories from conversation messages via POST /memory/extract.
  */
 export async function extractLangMem({ messages, userId = 'default', model = 'Apinex' }) {
-  const res = await fetch(`${API_BASE}/memory/extract`, {
+  const res = await authFetch(`${API_BASE}/memory/extract`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages, user_id: userId, model }),
@@ -279,7 +436,7 @@ export async function extractLangMem({ messages, userId = 'default', model = 'Ap
  */
 export async function listLangMem(userId = 'default') {
   const params = new URLSearchParams({ user_id: userId });
-  const res = await fetch(`${API_BASE}/memory?${params.toString()}`);
+  const res = await authFetch(`${API_BASE}/memory?${params.toString()}`);
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }

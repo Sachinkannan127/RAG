@@ -1,5 +1,5 @@
 from typing import Any
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -7,6 +7,7 @@ from app.ai.code_tools import SUPPORTED_LANGUAGES, execute_code, execute_python_
 from app.ai.history import ChatHistoryStore
 from app.ai.llm import ModelChoice, create_chat_stream
 from app.ai.tools import run_keenable_search, run_tavily_search
+from app.core.auth import resolve_request_user_id
 from app.core.config import settings
 
 router = APIRouter()
@@ -17,6 +18,7 @@ class SaveConversationRequest(BaseModel):
     session_id: str = Field(..., min_length=1)
     title: str | None = None
     messages: list[dict[str, Any]] = Field(default_factory=list)
+    user_id: str | None = None
 
 
 class RunPythonRequest(BaseModel):
@@ -65,18 +67,20 @@ async def ask_question(
 
 
 @router.get("/chats", tags=["History"])
-async def list_saved_chats(limit: int = 30):
+async def list_saved_chats(request: Request, limit: int = 30, user_id: str | None = None):
+    owner_id = resolve_request_user_id(request, user_id)
     try:
-        items = await run_in_threadpool(_history_store.list_conversations, limit)
+        items = await run_in_threadpool(_history_store.list_conversations, limit, owner_id)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"conversations": items}
+    return {"user_id": owner_id, "conversations": items}
 
 
 @router.get("/chats/{session_id}", tags=["History"])
-async def get_saved_chat(session_id: str):
+async def get_saved_chat(session_id: str, request: Request, user_id: str | None = None):
+    owner_id = resolve_request_user_id(request, user_id)
     try:
-        doc = await run_in_threadpool(_history_store.get_conversation, session_id)
+        doc = await run_in_threadpool(_history_store.get_conversation, session_id, owner_id)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     if not doc:
@@ -85,13 +89,15 @@ async def get_saved_chat(session_id: str):
 
 
 @router.post("/chats/save", tags=["History"])
-async def save_chat_messages(payload: SaveConversationRequest):
+async def save_chat_messages(payload: SaveConversationRequest, request: Request):
+    owner_id = resolve_request_user_id(request, payload.user_id)
     try:
         saved = await run_in_threadpool(
             _history_store.save_conversation,
             payload.session_id,
             payload.messages,
             payload.title,
+            owner_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -101,12 +107,13 @@ async def save_chat_messages(payload: SaveConversationRequest):
 
 
 @router.delete("/chats/{session_id}", tags=["History"])
-async def delete_saved_chat(session_id: str):
+async def delete_saved_chat(session_id: str, request: Request, user_id: str | None = None):
+    owner_id = resolve_request_user_id(request, user_id)
     try:
-        deleted = await run_in_threadpool(_history_store.delete_conversation, session_id)
+        deleted = await run_in_threadpool(_history_store.delete_conversation, session_id, owner_id)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"session_id": session_id, "deleted": deleted}
+    return {"session_id": session_id, "user_id": owner_id, "deleted": deleted}
 
 
 @router.post("/tools/web-search", tags=["Tools"])

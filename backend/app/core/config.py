@@ -1,6 +1,8 @@
 from dotenv import load_dotenv
+import hashlib
 import os
 from pathlib import Path
+import secrets
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=True)
 
@@ -50,6 +52,30 @@ class Settings:
     LANGSMITH_PROJECT: str = _LANGSMITH_PROJECT
     LANGSMITH_ENDPOINT: str = _LANGSMITH_ENDPOINT
     LANGSMITH_TRACING: bool = _LANGSMITH_TRACING
+    CLERK_PUBLISHABLE_KEY: str | None = (
+        os.getenv("CLERK_PUBLISHABLE_KEY") or os.getenv("VITE_CLERK_PUBLISHABLE_KEY") or ""
+    ).strip() or None
+    CLERK_SECRET_KEY: str | None = (
+        os.getenv("CLERK_SECRET_KEY") or os.getenv("VITE_CLERK_SECRET_KEY") or ""
+    ).strip() or None
+    CLERK_AUTHORIZED_PARTIES: list[str] = [
+        origin.strip()
+        for origin in os.getenv(
+            "CLERK_AUTHORIZED_PARTIES",
+            "http://localhost:5173,http://127.0.0.1:5173",
+        ).split(",")
+        if origin.strip()
+    ]
+    AUTH_JWT_SECRET: str = os.getenv("AUTH_JWT_SECRET") or hashlib.sha256(
+        (
+            os.getenv("CLERK_SECRET_KEY")
+            or os.getenv("VITE_CLERK_SECRET_KEY")
+            or os.getenv("GROQ_API_KEY")
+            or secrets.token_hex(32)
+        ).encode("utf-8")
+    ).hexdigest()
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
+    REFRESH_TOKEN_EXPIRE_DAYS: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
     MONGODB_URI: str | None = os.getenv("MONGODB_URI")
     MONGODB_DB: str = os.getenv("MONGODB_DB", "Chatbot")
     MONGODB_COLLECTION: str = os.getenv("MONGODB_COLLECTION", "documents")

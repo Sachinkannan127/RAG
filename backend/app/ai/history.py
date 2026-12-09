@@ -34,8 +34,14 @@ class ChatHistoryStore:
         if self._client is None:
             self._client = create_mongo_client(self.uri)
         collection = self._client[self.db_name][self.collection_name]
-        collection.create_index([("session_id", ASCENDING)], unique=True)
-        collection.create_index([("updated_at", DESCENDING)])
+        try:
+            indexes = collection.index_information()
+            if "session_id_1" in indexes and indexes["session_id_1"].get("unique"):
+                collection.drop_index("session_id_1")
+        except Exception:
+            pass
+        collection.create_index([("user_id", ASCENDING), ("session_id", ASCENDING)], unique=True)
+        collection.create_index([("user_id", ASCENDING), ("updated_at", DESCENDING)])
         return collection
 
     def save_conversation(
@@ -43,20 +49,23 @@ class ChatHistoryStore:
         session_id: str,
         messages: list[dict[str, Any]],
         title: str | None = None,
+        user_id: str = "default",
     ) -> dict[str, Any]:
-        """Insert or update a chat session's messages in MongoDB."""
+        """Insert or update a user-scoped chat session's messages in MongoDB."""
         cleaned_id = session_id.strip()
         if not cleaned_id:
             raise ValueError("session_id cannot be empty.")
+        owner_id = (user_id or "default").strip() or "default"
 
         collection = self._get_collection()
         now = datetime.now(timezone.utc).isoformat()
         resolved_title = _derive_title(messages, title)
 
         collection.update_one(
-            {"session_id": cleaned_id},
+            {"user_id": owner_id, "session_id": cleaned_id},
             {
                 "$set": {
+                    "user_id": owner_id,
                     "session_id": cleaned_id,
                     "title": resolved_title,
                     "messages": messages,
@@ -68,20 +77,23 @@ class ChatHistoryStore:
             upsert=True,
         )
         return {
+            "user_id": owner_id,
             "session_id": cleaned_id,
             "title": resolved_title,
             "message_count": len(messages),
             "updated_at": now,
         }
 
-    def list_conversations(self, limit: int = 30) -> list[dict[str, Any]]:
-        """Return recent saved conversations ordered by most recently updated."""
+    def list_conversations(self, limit: int = 30, user_id: str = "default") -> list[dict[str, Any]]:
+        """Return recent saved conversations belonging strictly to user_id."""
+        owner_id = (user_id or "default").strip() or "default"
         collection = self._get_collection()
         cursor = (
             collection.find(
-                {},
+                {"user_id": owner_id},
                 {
                     "_id": 0,
+                    "user_id": 1,
                     "session_id": 1,
                     "title": 1,
                     "message_count": 1,
@@ -94,12 +106,14 @@ class ChatHistoryStore:
         )
         return list(cursor)
 
-    def get_conversation(self, session_id: str) -> dict[str, Any] | None:
-        """Fetch a single saved conversation with its full message array."""
+    def get_conversation(self, session_id: str, user_id: str = "default") -> dict[str, Any] | None:
+        """Fetch a single saved conversation belonging to user_id."""
+        owner_id = (user_id or "default").strip() or "default"
         collection = self._get_collection()
-        return collection.find_one({"session_id": session_id}, {"_id": 0})
+        return collection.find_one({"user_id": owner_id, "session_id": session_id}, {"_id": 0})
 
-    def delete_conversation(self, session_id: str) -> int:
-        """Delete a saved conversation by session_id."""
+    def delete_conversation(self, session_id: str, user_id: str = "default") -> int:
+        """Delete a saved conversation belonging to user_id."""
+        owner_id = (user_id or "default").strip() or "default"
         collection = self._get_collection()
-        return collection.delete_one({"session_id": session_id}).deleted_count
+        return collection.delete_one({"user_id": owner_id, "session_id": session_id}).deleted_count

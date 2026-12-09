@@ -1,6 +1,7 @@
 export { AmbientBackground } from './AmbientBackground';
 export { Button } from './Button';
 export { Card } from './Card';
+export { CLERK_PUBLISHABLE_KEY, ClerkAuthControls, ClerkSessionBridge } from './ClerkAuthControls';
 export { CONNECTORS, ConnectorsGrid, ConnectorsModal } from './ConnectorsShowcase';
 export { DataTable } from './DataTable';
 export { DemoVideoPlayer } from './DemoVideoPlayer';

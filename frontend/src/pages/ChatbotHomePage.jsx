@@ -23,6 +23,7 @@ import {
 import {
   AmbientBackground,
   Button,
+  ClerkAuthControls,
   ConnectorsModal,
   Input,
   Modal,
@@ -99,6 +100,8 @@ export function ChatbotHomePage({
   sources,
   loadingSources,
   onRefreshSources,
+  userId,
+  userName = '',
 }) {
   const { notify } = useToast();
   const threadEndRef = useRef(null);
@@ -172,21 +175,36 @@ export function ChatbotHomePage({
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isStreaming]);
 
+  const prevUserIdRef = useRef(userId);
+
   const refreshHistory = useCallback(async () => {
     setLoadingHistory(true);
     try {
-      const items = await listChats(30);
+      const items = await listChats(30, userId);
       setChatHistory(items);
     } catch {
       // Keep UI responsive if history endpoint is temporarily unavailable
     } finally {
       setLoadingHistory(false);
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
+    if (prevUserIdRef.current !== userId) {
+      prevUserIdRef.current = userId;
+      abortRef.current?.abort();
+      setSessionId(createSessionId());
+      setMessages([]);
+      setPrompt('');
+      setSelectedSource('');
+      setChatHistory([]);
+      setSearchResults([]);
+      setSearchQuery('');
+      setIngestTasks([]);
+      setDeleteTarget(null);
+    }
     refreshHistory();
-  }, [refreshHistory]);
+  }, [userId, refreshHistory]);
 
   const updateAssistantMessage = (botMsgId, updater) => {
     setMessages((prev) => prev.map((m) => (m.id === botMsgId ? updater(m) : m)));
@@ -309,7 +327,7 @@ export function ChatbotHomePage({
           useMemory: true,
           outputFormat: activeFormat,
           sessionId,
-          userId: 'default',
+          userId,
           signal: controller.signal,
           onEvent: (evt) => {
             if (evt.type === 'step') {
@@ -334,24 +352,31 @@ export function ChatbotHomePage({
           },
         });
 
+        setIsStreaming(false);
+        abortRef.current = null;
+
         if (botSnapshot.content || botSnapshot.structured) {
-          await saveChat({
+          saveChat({
             sessionId: activeSessionId,
             messages: [...priorMessages, userMsg, botSnapshot],
-          });
-          refreshHistory();
+            userId,
+          })
+            .then(() => refreshHistory())
+            .catch(() => {});
 
           const assistantSummary = botSnapshot.structured
             ? botSnapshot.structured.summary || JSON.stringify(botSnapshot.structured)
             : botSnapshot.content;
-          await extractLangMem({
-            userId: 'default',
-            model: 'Apinex',
-            messages: [
-              { role: 'user', content: trimmed },
-              { role: 'assistant', content: assistantSummary },
-            ],
-          }).catch(() => {});
+          if (trimmed.length >= 6) {
+            extractLangMem({
+              userId,
+              model: 'Apinex',
+              messages: [
+                { role: 'user', content: trimmed },
+                { role: 'assistant', content: assistantSummary },
+              ],
+            }).catch(() => {});
+          }
 
           if (autoSpeak) {
             const spokenText = botSnapshot.structured
@@ -396,6 +421,7 @@ export function ChatbotHomePage({
       outputFormat,
       selectedSource,
       sessionId,
+      userId,
       messages,
       refreshHistory,
       handleSpeak,
@@ -419,7 +445,7 @@ export function ChatbotHomePage({
   const handleLoadChat = async (targetSessionId) => {
     if (isStreaming) abortRef.current?.abort();
     try {
-      const doc = await getChat(targetSessionId);
+      const doc = await getChat(targetSessionId, userId);
       setSessionId(doc.session_id);
       setMessages(doc.messages || []);
       setPrompt('');
@@ -435,7 +461,7 @@ export function ChatbotHomePage({
   const handleDeleteChat = async (event, targetSessionId) => {
     event.stopPropagation();
     try {
-      await deleteChat(targetSessionId);
+      await deleteChat(targetSessionId, userId);
       if (targetSessionId === sessionId) {
         setSessionId(createSessionId());
         setMessages([]);
@@ -463,7 +489,7 @@ export function ChatbotHomePage({
     }, 500);
 
     try {
-      const res = await ingestFile(file, { chunkSize, chunkOverlap });
+      const res = await ingestFile(file, { chunkSize, chunkOverlap, userId });
       window.clearTimeout(timer);
       setIngestTasks(
         createPipelineTasks('done', {
@@ -502,6 +528,7 @@ export function ChatbotHomePage({
         source: rawSource.trim(),
         chunkSize,
         chunkOverlap,
+        userId,
       });
       setIngestTasks(
         createPipelineTasks('done', {
@@ -536,6 +563,7 @@ export function ChatbotHomePage({
         query: searchQuery.trim(),
         topK: 5,
         source: selectedSource,
+        userId,
       });
       setSearchResults(res.results || []);
     } catch (err) {
@@ -548,7 +576,7 @@ export function ChatbotHomePage({
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     try {
-      const res = await deleteSource(deleteTarget);
+      const res = await deleteSource(deleteTarget, userId);
       notify({
         variant: 'success',
         title: `Deleted ${deleteTarget}`,
@@ -880,6 +908,7 @@ export function ChatbotHomePage({
                 Soon
               </span>
             </Button>
+            <ClerkAuthControls />
           </div>
         </header>
 
@@ -892,7 +921,7 @@ export function ChatbotHomePage({
                   <Sparkles className="h-6 w-6 text-accent-gold" />
                 </div>
                 <h1 className="font-heading text-3xl sm:text-4xl font-bold tracking-tight text-ink-light dark:text-ink-dark">
-                  {getGreeting()}, Sachin
+                  {userName ? `${getGreeting()}, ${userName}` : getGreeting()}
                 </h1>
                 <p className="text-sm text-ink-light-muted dark:text-ink-dark-muted">
                   Ask anything about your MongoDB <code className="text-accent-gold">Chatbot</code>{' '}

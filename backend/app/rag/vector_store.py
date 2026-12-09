@@ -46,7 +46,7 @@ class MongoVectorStore:
         if self._client is None:
             self._client = create_mongo_client(self.uri)
         collection = self._client[self.db_name][self.collection_name]
-        collection.create_index([("source", ASCENDING), ("chunk_index", ASCENDING)])
+        collection.create_index([("user_id", ASCENDING), ("source", ASCENDING), ("chunk_index", ASCENDING)])
         return collection
 
     def insert_chunks(
@@ -54,21 +54,24 @@ class MongoVectorStore:
         chunks: list[TextChunk],
         embeddings: list[list[float]],
         replace_existing: bool = False,
+        user_id: str = "default",
     ) -> int:
-        """Persist chunks and their embedding vectors in MongoDB."""
+        """Persist chunks and their embedding vectors in MongoDB scoped to user_id."""
         if len(chunks) != len(embeddings):
             raise ValueError("Number of chunks must match number of embeddings.")
         if not chunks:
             return 0
 
+        owner_id = (user_id or "default").strip() or "default"
         collection = self._get_collection()
         if replace_existing:
             sources = {chunk.source for chunk in chunks}
-            collection.delete_many({"source": {"$in": list(sources)}})
+            collection.delete_many({"user_id": owner_id, "source": {"$in": list(sources)}})
 
         now = datetime.now(timezone.utc)
         docs = [
             {
+                "user_id": owner_id,
                 "source": chunk.source,
                 "chunk_index": chunk.chunk_index,
                 "text": chunk.text,
@@ -86,15 +89,17 @@ class MongoVectorStore:
         query_embedding: list[float],
         top_k: int = 5,
         source: str | None = None,
+        user_id: str = "default",
     ) -> list[RetrievedChunk]:
-        """Return top-k chunks most similar to query_embedding."""
+        """Return top-k chunks owned by user_id most similar to query_embedding."""
         if top_k <= 0:
             raise ValueError("top_k must be greater than 0.")
 
+        owner_id = (user_id or "default").strip() or "default"
         collection = self._get_collection()
         if self.vector_index_name:
-            return self._atlas_vector_search(collection, query_embedding, top_k, source)
-        return self._cosine_search(collection, query_embedding, top_k, source)
+            return self._atlas_vector_search(collection, query_embedding, top_k, source, owner_id)
+        return self._cosine_search(collection, query_embedding, top_k, source, owner_id)
 
     def _atlas_vector_search(
         self,
@@ -102,16 +107,19 @@ class MongoVectorStore:
         query_embedding: list[float],
         top_k: int,
         source: str | None,
+        user_id: str = "default",
     ) -> list[RetrievedChunk]:
+        search_filter: dict[str, Any] = {"user_id": user_id}
+        if source:
+            search_filter["source"] = source
         stage: dict[str, Any] = {
             "index": self.vector_index_name,
             "path": "embedding",
             "queryVector": query_embedding,
             "numCandidates": max(top_k * 10, 50),
             "limit": top_k,
+            "filter": search_filter,
         }
-        if source:
-            stage["filter"] = {"source": source}
 
         pipeline = [
             {"$vectorSearch": stage},
@@ -143,8 +151,11 @@ class MongoVectorStore:
         query_embedding: list[float],
         top_k: int,
         source: str | None,
+        user_id: str = "default",
     ) -> list[RetrievedChunk]:
-        query_filter: dict[str, Any] = {"source": source} if source else {}
+        query_filter: dict[str, Any] = {"user_id": user_id}
+        if source:
+            query_filter["source"] = source
         docs = list(
             collection.find(
                 query_filter,
@@ -175,17 +186,24 @@ class MongoVectorStore:
             for idx in top_indices
         ]
 
-    def list_sources(self) -> list[str]:
+    def list_sources(self, user_id: str = "default") -> list[str]:
+        owner_id = (user_id or "default").strip() or "default"
         collection = self._get_collection()
-        return sorted(collection.distinct("source"))
+        return sorted(collection.distinct("source", {"user_id": owner_id}))
 
-    def delete_source(self, source: str) -> int:
+    def delete_source(self, source: str, user_id: str = "default") -> int:
+        owner_id = (user_id or "default").strip() or "default"
         collection = self._get_collection()
-        return collection.delete_many({"source": source}).deleted_count
+        return collection.delete_many({"user_id": owner_id, "source": source}).deleted_count
 
-    def as_retriever(self, top_k: int = 5, source: str | None = None) -> "MongoRetriever":
+    def as_retriever(
+        self,
+        top_k: int = 5,
+        source: str | None = None,
+        user_id: str = "default",
+    ) -> "MongoRetriever":
         """Expose this MongoDB vector store as a standard LangChain BaseRetriever."""
-        return MongoRetriever(store=self, top_k=top_k, source=source)
+        return MongoRetriever(store=self, top_k=top_k, source=source, user_id=user_id)
 
 
 class MongoRetriever(BaseRetriever):
@@ -194,6 +212,7 @@ class MongoRetriever(BaseRetriever):
     store: Any
     top_k: int = 5
     source: str | None = None
+    user_id: str = "default"
 
     def _get_relevant_documents(
         self,
@@ -206,6 +225,7 @@ class MongoRetriever(BaseRetriever):
             query_vec,
             top_k=self.top_k,
             source=self.source,
+            user_id=self.user_id,
         )
         return [
             Document(

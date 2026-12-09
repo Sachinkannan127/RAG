@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CLERK_PUBLISHABLE_KEY,
+  ClerkSessionBridge,
   EqualizerLoadingScreen,
   OrbitingLoadingScreen,
   ToastProvider,
@@ -8,7 +10,12 @@ import {
 import { ChatbotHomePage } from './pages/ChatbotHomePage';
 import { ConnectorsPage } from './pages/ConnectorsPage';
 import { WelcomePage } from './pages/WelcomePage';
-import { checkHealth, listSources } from './services/ragApi';
+import {
+  checkHealth,
+  getOrCreateGuestUserId,
+  listSources,
+  setActiveUserId,
+} from './services/ragApi';
 
 function AppShell() {
   const { notify } = useToast();
@@ -22,6 +29,19 @@ function AppShell() {
   const [sources, setSources] = useState([]);
   const [loadingSources, setLoadingSources] = useState(false);
   const [backendOnline, setBackendOnline] = useState(true);
+  const [authUser, setAuthUser] = useState(() => {
+    const guestId = getOrCreateGuestUserId();
+    setActiveUserId(guestId);
+    return {
+      userId: guestId,
+      isSignedIn: false,
+      isAuthLoaded: !CLERK_PUBLISHABLE_KEY,
+      email: null,
+      name: null,
+      openSignIn: null,
+    };
+  });
+  const [pendingEnterChat, setPendingEnterChat] = useState(false);
   const [bootReady, setBootReady] = useState(false);
   const [minDelayDone, setMinDelayDone] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
@@ -31,6 +51,9 @@ function AppShell() {
   const [chatLoaderExiting, setChatLoaderExiting] = useState(false);
   const bootReadyRef = useRef(false);
   const chatTimersRef = useRef([]);
+  const queuedSignInPromptRef = useRef(false);
+  const prevSignedInRef = useRef(false);
+  const manualWelcomeRef = useRef(false);
 
   useEffect(() => {
     bootReadyRef.current = bootReady;
@@ -46,33 +69,38 @@ function AppShell() {
     window.localStorage.setItem('aether-theme', theme);
   }, [theme]);
 
-  const refreshSources = useCallback(async () => {
-    setLoadingSources(true);
-    try {
-      const ok = await checkHealth();
-      setBackendOnline(ok);
-      const list = await listSources();
-      setSources(list);
-    } catch (err) {
-      setBackendOnline(false);
-      notify({
-        variant: 'danger',
-        title: 'Backend unreachable',
-        description: err.message,
-      });
-    } finally {
-      setLoadingSources(false);
-      setBootReady(true);
-    }
-  }, [notify]);
+  const refreshSources = useCallback(
+    async (targetUserId) => {
+      const resolvedUser = targetUserId || authUser.userId;
+      setLoadingSources(true);
+      try {
+        const ok = await checkHealth();
+        setBackendOnline(ok);
+        const list = await listSources(resolvedUser);
+        setSources(list);
+      } catch (err) {
+        setBackendOnline(false);
+        notify({
+          variant: 'danger',
+          title: 'Backend unreachable',
+          description: err.message,
+        });
+      } finally {
+        setLoadingSources(false);
+        setBootReady(true);
+      }
+    },
+    [authUser.userId, notify]
+  );
 
   useEffect(() => {
-    refreshSources();
-  }, [refreshSources]);
+    setSources([]);
+    refreshSources(authUser.userId);
+  }, [authUser.userId, refreshSources]);
 
   useEffect(() => {
     if (!showSplash) return undefined;
-    const targetDuration = 2800;
+    const targetDuration = 650;
     const startedAt = performance.now();
     let frameId = 0;
 
@@ -104,13 +132,13 @@ function AppShell() {
   useEffect(() => {
     if (!(bootReady && minDelayDone) || splashExiting) return undefined;
     setBootProgress(100);
-    const holdTimer = window.setTimeout(() => setSplashExiting(true), 240);
+    const holdTimer = window.setTimeout(() => setSplashExiting(true), 120);
     return () => window.clearTimeout(holdTimer);
   }, [bootReady, minDelayDone, splashExiting]);
 
   useEffect(() => {
     if (!splashExiting || !showSplash) return undefined;
-    const hideTimer = window.setTimeout(() => setShowSplash(false), 500);
+    const hideTimer = window.setTimeout(() => setShowSplash(false), 300);
     return () => window.clearTimeout(hideTimer);
   }, [splashExiting, showSplash]);
 
@@ -131,34 +159,90 @@ function AppShell() {
     chatTimersRef.current.push(t);
   }, [clearChatTimers]);
 
-  const handleEnterChat = useCallback(() => {
+  const enterChatNow = useCallback(() => {
     clearChatTimers();
-    setPage('chat');
+    setShowChatLoader(false);
     setChatLoaderExiting(false);
-    setShowChatLoader(true);
-    const fadeTimer = window.setTimeout(() => {
-      setChatLoaderExiting(true);
-    }, 1150);
-    const hideTimer = window.setTimeout(() => {
-      setShowChatLoader(false);
-      setChatLoaderExiting(false);
-    }, 1450);
-    chatTimersRef.current.push(fadeTimer, hideTimer);
+    setPage('chat');
   }, [clearChatTimers]);
 
-  const navigateTo = useCallback((nextPage) => {
-    setPage((current) => {
-      if (nextPage === 'connectors' && current !== 'connectors') {
-        setPrevPage(current);
+  const promptSignInBeforeEntry = useCallback(() => {
+    setPendingEnterChat(true);
+    if (authUser.isAuthLoaded && authUser.openSignIn) {
+      queuedSignInPromptRef.current = false;
+      authUser.openSignIn();
+    } else {
+      queuedSignInPromptRef.current = true;
+    }
+  }, [authUser]);
+
+  const handleEnterChat = useCallback(() => {
+    manualWelcomeRef.current = false;
+    if (CLERK_PUBLISHABLE_KEY && !authUser.isSignedIn) {
+      promptSignInBeforeEntry();
+      return;
+    }
+    setPendingEnterChat(false);
+    queuedSignInPromptRef.current = false;
+    enterChatNow();
+  }, [authUser.isSignedIn, enterChatNow, promptSignInBeforeEntry]);
+
+  useEffect(() => {
+    if (!authUser.isAuthLoaded) return;
+
+    const wasSignedIn = prevSignedInRef.current;
+    prevSignedInRef.current = authUser.isSignedIn;
+
+    if (authUser.isSignedIn) {
+      const justSignedIn = !wasSignedIn;
+      if (pendingEnterChat || justSignedIn) {
+        setPendingEnterChat(false);
+        queuedSignInPromptRef.current = false;
+        manualWelcomeRef.current = false;
+        setPage('chat');
+      } else if (!manualWelcomeRef.current && page === 'welcome') {
+        setPage('chat');
       }
-      return nextPage;
-    });
-  }, []);
+      return;
+    }
+
+    if (pendingEnterChat && queuedSignInPromptRef.current && authUser.openSignIn) {
+      queuedSignInPromptRef.current = false;
+      authUser.openSignIn();
+    }
+
+    if (CLERK_PUBLISHABLE_KEY && page !== 'welcome') {
+      setPage('welcome');
+    }
+  }, [pendingEnterChat, authUser, page]);
+
+  const navigateTo = useCallback(
+    (nextPage) => {
+      if (nextPage === 'welcome') {
+        manualWelcomeRef.current = true;
+        setPage('welcome');
+        return;
+      }
+      manualWelcomeRef.current = false;
+      if (CLERK_PUBLISHABLE_KEY && !authUser.isSignedIn) {
+        promptSignInBeforeEntry();
+        return;
+      }
+      setPage((current) => {
+        if (nextPage === 'connectors' && current !== 'connectors') {
+          setPrevPage(current);
+        }
+        return nextPage;
+      });
+    },
+    [authUser.isSignedIn, promptSignInBeforeEntry]
+  );
 
   const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
   return (
     <>
+      {CLERK_PUBLISHABLE_KEY && <ClerkSessionBridge onAuthChange={setAuthUser} />}
       {showSplash && (
         <OrbitingLoadingScreen
           progress={bootProgress}
@@ -185,6 +269,8 @@ function AppShell() {
           sources={sources}
           loadingSources={loadingSources}
           onRefreshSources={refreshSources}
+          userId={authUser.userId}
+          userName={authUser.name}
         />
       ) : (
         <WelcomePage
