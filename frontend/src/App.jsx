@@ -11,9 +11,10 @@ import { ChatbotHomePage } from './pages/ChatbotHomePage';
 import { ConnectorsPage } from './pages/ConnectorsPage';
 import { WelcomePage } from './pages/WelcomePage';
 import {
-  checkHealth,
+  getApiBase,
   getOrCreateGuestUserId,
   listSources,
+  probeHealth,
   setActiveUserId,
 } from './services/ragApi';
 
@@ -69,22 +70,58 @@ function AppShell() {
     window.localStorage.setItem('aether-theme', theme);
   }, [theme]);
 
+  const retryTimerRef = useRef(null);
+  const retryCountRef = useRef(0);
+  const notifiedOfflineRef = useRef(false);
+
   const refreshSources = useCallback(
-    async (targetUserId) => {
+    async (targetUserId, { isRetry = false } = {}) => {
       const resolvedUser = targetUserId || authUser.userId;
+      if (retryTimerRef.current) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
       setLoadingSources(true);
       try {
-        const ok = await checkHealth();
-        setBackendOnline(ok);
+        const health = await probeHealth();
+        if (!health.ok) {
+          throw new Error(
+            !getApiBase() &&
+              typeof window !== 'undefined' &&
+              window.location.hostname.endsWith('.vercel.app')
+              ? 'VITE_API_URL is missing in this Vercel deployment'
+              : health.error || 'Health check failed'
+          );
+        }
+        setBackendOnline(true);
+        retryCountRef.current = 0;
+        const wasOffline = notifiedOfflineRef.current;
+        notifiedOfflineRef.current = false;
         const list = await listSources(resolvedUser);
         setSources(list);
+        if (wasOffline) {
+          notify({
+            variant: 'success',
+            title: 'Backend connected',
+            description: 'Render backend finished waking up.',
+          });
+        }
       } catch (err) {
         setBackendOnline(false);
-        notify({
-          variant: 'danger',
-          title: 'Backend unreachable',
-          description: err.message,
-        });
+        if (!isRetry && !notifiedOfflineRef.current) {
+          notifiedOfflineRef.current = true;
+          notify({
+            variant: 'danger',
+            title: 'Backend unreachable',
+            description: `${err.message}. Retrying connection automatically…`,
+          });
+        }
+        if (retryCountRef.current < 12) {
+          retryCountRef.current += 1;
+          retryTimerRef.current = window.setTimeout(() => {
+            refreshSources(resolvedUser, { isRetry: true });
+          }, 5000);
+        }
       } finally {
         setLoadingSources(false);
         setBootReady(true);
@@ -95,7 +132,14 @@ function AppShell() {
 
   useEffect(() => {
     setSources([]);
+    retryCountRef.current = 0;
     refreshSources(authUser.userId);
+    return () => {
+      if (retryTimerRef.current) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
   }, [authUser.userId, refreshSources]);
 
   useEffect(() => {

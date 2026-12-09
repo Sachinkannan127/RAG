@@ -145,9 +145,36 @@ async function parseError(response) {
   }
 }
 
+export function getApiBase() {
+  return API_BASE;
+}
+
+export async function probeHealth() {
+  const target = `${API_BASE}/health`;
+  try {
+    const res = await fetch(target);
+    if (res.ok) {
+      return { ok: true, status: res.status, apiBase: API_BASE };
+    }
+    return {
+      ok: false,
+      status: res.status,
+      apiBase: API_BASE,
+      error: `HTTP ${res.status} from ${target}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      apiBase: API_BASE,
+      error: `${err?.message || 'Failed to fetch'} (${target})`,
+    };
+  }
+}
+
 export async function checkHealth() {
-  const res = await fetch(`${API_BASE}/health`);
-  return res.ok;
+  const result = await probeHealth();
+  return result.ok;
 }
 
 export async function listSources(userId = getActiveUserId()) {

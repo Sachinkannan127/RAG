@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aetherrag-pwa-v2';
+const CACHE_NAME = 'aetherrag-pwa-v3';
 const BASE_PATH = self.location.pathname.replace(/sw\.js$/, '');
 const APP_SHELL_ASSETS = [
   BASE_PATH,
