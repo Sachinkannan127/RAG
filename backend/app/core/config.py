@@ -67,7 +67,7 @@ class Settings:
         origin.strip().rstrip("/")
         for origin in os.getenv(
             "CORS_ALLOW_ORIGINS",
-            "https://rag-frontend-three-sigma.vercel.app,https://rag-xcb1.onrender.com,http://localhost:5173,http://127.0.0.1:5173",
+            "https://rag-frontend-i3ls.vercel.app,https://rag-frontend-three-sigma.vercel.app,https://rag-xcb1.onrender.com,http://localhost:5173,http://127.0.0.1:5173",
         ).split(",")
         if origin.strip().rstrip("/")
     ]
