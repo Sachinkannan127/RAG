@@ -59,17 +59,17 @@ class Settings:
         os.getenv("CLERK_SECRET_KEY") or os.getenv("VITE_CLERK_SECRET_KEY") or ""
     ).strip() or None
     CLERK_AUTHORIZED_PARTIES: list[str] = [
-        origin.strip()
+        origin.strip().rstrip("/")
         for origin in os.getenv("CLERK_AUTHORIZED_PARTIES", "").split(",")
-        if origin.strip()
+        if origin.strip().rstrip("/")
     ]
     CORS_ALLOW_ORIGINS: list[str] = [
-        origin.strip()
+        origin.strip().rstrip("/")
         for origin in os.getenv(
             "CORS_ALLOW_ORIGINS",
-            "http://localhost:5173,http://127.0.0.1:5173",
+            "https://rag-frontend-three-sigma.vercel.app,https://rag-xcb1.onrender.com,http://localhost:5173,http://127.0.0.1:5173",
         ).split(",")
-        if origin.strip()
+        if origin.strip().rstrip("/")
     ]
     AUTH_JWT_SECRET: str = os.getenv("AUTH_JWT_SECRET") or hashlib.sha256(
         (
