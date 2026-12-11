@@ -16,3 +16,8 @@ openai
 pymongo
 pypdf
 python-docx
+orjson
+certifi
+httpx
+numpy
+PyJWT
